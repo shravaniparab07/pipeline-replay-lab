@@ -57,6 +57,18 @@ python collector.py --repo shravaniparab07/pipeline-replay-lab --run-id 47331029
 
 By default, the JSON bundle is saved under `evidence/run-<id>.json`. Treat that file as potentially sensitive: logs can contain application data even after common token patterns are redacted. Review before sharing it.
 
+
+## Validate the collector through GitHub Actions
+
+The `Collect Pipeline Replay evidence` workflow is a manual, read-only test harness. After this pull request is merged into the repository's default branch:
+
+1. Open the repository's **Actions** tab.
+2. Select **Collect Pipeline Replay evidence**.
+3. Click **Run workflow** and provide the failed run ID `47331029417`.
+4. Download the `pipeline-replay-evidence-47331029417` artifact and inspect the JSON bundle.
+
+This run ID is the controlled off-by-one failure from the lab experiment. Its expected baseline is the earlier successful run #3. The manual workflow uses a short-lived GitHub Actions token with only Actions read and Contents read permissions. GitHub requires a `workflow_dispatch` workflow file to exist on the default branch before it can be manually triggered.
+
 ## Known v0.1 limitations
 
 - Collects only the first 100 jobs returned for a run.
