@@ -17,7 +17,8 @@ The collector retrieves:
 2. The most recent earlier successful run for the same workflow, branch and event.
 3. Job and step summaries for both runs.
 4. Logs for failed/timed-out jobs, with best-effort secret redaction and a size limit.
-5. Changed-file metadata and patches between the baseline and failed commit.
+5. Workflow YAML at both commit SHAs, including SHA-256 fingerprints.
+6. Changed-file metadata and patches between the baseline and failed commit.
 
 It produces a local JSON evidence bundle. It does not write to GitHub, execute workflow code, modify source files, or upload collected logs.
 
@@ -62,7 +63,7 @@ By default, the JSON bundle is saved under `evidence/run-<id>.json`. Treat that 
 - Searches up to 500 recent successful runs for a baseline.
 - Includes at most 100 changed files and 200,000 characters per failed-job log.
 - Redaction is best-effort and is not a substitute for preventing secrets from entering logs.
-- Captures GitHub-reported metadata and job logs; full runner environment capture is a later workflow-instrumentation task.
+- Captures GitHub-reported metadata, workflow YAML and job logs; full runner environment capture is a later workflow-instrumentation task.
 - Does not yet infer root causes. The next layer will normalize this bundle into evidence items and run deterministic diagnosis rules.
 
 ## Safety
