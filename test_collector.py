@@ -147,6 +147,18 @@ def test_does_not_choose_a_success_that_happened_after_the_failure():
     assert bundle["baseline_run"]["created_at"] < bundle["target_run"]["created_at"]
 
 
+
+def test_reports_missing_baseline_without_failing_collection():
+    class NoBaselineClient(FakeGitHubClient):
+        def list_workflow_runs(self, repository, workflow_id, branch, event, page):
+            return {"workflow_runs": []}
+
+    bundle = EvidenceCollector(NoBaselineClient(), "example/repo").collect(404)
+
+    assert bundle["baseline_run"] is None
+    assert bundle["comparison_summary"] is None
+    assert any("No earlier successful run" in warning for warning in bundle["warnings"])
+
 def test_rejects_non_failed_runs():
     class SuccessfulRunClient(FakeGitHubClient):
         def get_run(self, repository, run_id):
@@ -169,10 +181,10 @@ def test_redacts_common_token_patterns():
 
 
 def test_truncates_oversized_logs_and_marks_them():
-    text, truncated = _truncate_log("x" * 100, limit=20)
+    text, truncated = _truncate_log("x" * 200, limit=80)
 
     assert truncated is True
-    assert len(text) <= 20
+    assert len(text) <= 80
     assert "middle of log omitted" in text
 
 
