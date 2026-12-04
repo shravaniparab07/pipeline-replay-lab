@@ -68,6 +68,11 @@ class FakeGitHubClient:
             ]
         }
 
+    def get_file_content(self, repository, path, ref):
+        assert path == ".github/workflows/ci.yml"
+        assert ref in {"green-sha", "failed-sha"}
+        return "name: Python CI\\n"
+
     def get_jobs(self, repository, run_id):
         if run_id == 404:
             return [
