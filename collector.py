@@ -7,6 +7,8 @@ run, and the commit comparison between those runs. It never writes to GitHub.
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import io
 import json
 import os
@@ -16,7 +18,7 @@ import zipfile
 from datetime import datetime, timezone
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 API_ROOT = "https://api.github.com"
@@ -51,9 +53,11 @@ def _utc_now() -> str:
 def _truncate_log(text: str, limit: int = MAX_LOG_CHARS) -> tuple[str, bool]:
     if len(text) <= limit:
         return text, False
-    half = limit // 2
     marker = "\n...[middle of log omitted by Pipeline Replay size limit]...\n"
-    return text[:half] + marker + text[-half:], True
+    available = max(0, limit - len(marker))
+    first = available // 2
+    last = available - first
+    return text[:first] + marker + (text[-last:] if last else ""), True
 
 
 def _run_summary(run: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -158,6 +162,18 @@ class GitHubClient:
         return self._api_get(
             f"/repos/{repository}/actions/workflows/{workflow_id}/runs", params
         )
+
+    def get_file_content(self, repository: str, path: str, ref: str) -> str:
+        encoded_path = quote(path, safe="/")
+        result = self._api_get(
+            f"/repos/{repository}/contents/{encoded_path}", {"ref": ref}
+        )
+        if result.get("encoding") != "base64" or not result.get("content"):
+            raise GitHubAPIError(f"Workflow file {path} was not returned as base64 content.")
+        try:
+            return base64.b64decode(result["content"]).decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise GitHubAPIError(f"Could not decode workflow file {path}.") from exc
 
     def get_jobs(self, repository: str, run_id: int) -> list[dict[str, Any]]:
         result = self._api_get(
@@ -299,6 +315,33 @@ class EvidenceCollector:
                     f"Could not collect logs for job {job.get('name')}: {exc}"
                 )
 
+        workflow_path = (target.get("path") or "").split("@", 1)[0]
+        workflow_config: dict[str, Any] = {
+            "path": workflow_path or None,
+            "baseline_sha": baseline.get("head_sha") if baseline else None,
+            "target_sha": target.get("head_sha"),
+            "baseline_content": None,
+            "target_content": None,
+            "changed_between_runs": None,
+        }
+        if workflow_path.startswith(".github/workflows/"):
+            try:
+                workflow_config["target_content"] = self.client.get_file_content(
+                    self.repository, workflow_path, target["head_sha"]
+                )
+                if baseline is not None:
+                    workflow_config["baseline_content"] = self.client.get_file_content(
+                        self.repository, workflow_path, baseline["head_sha"]
+                    )
+                if workflow_config["baseline_content"] is not None:
+                    workflow_config["changed_between_runs"] = (
+                        workflow_config["baseline_content"] != workflow_config["target_content"]
+                    )
+            except (GitHubAPIError, KeyError) as exc:
+                warnings.append(f"Could not collect workflow configuration: {exc}")
+        else:
+            warnings.append("Workflow path was unavailable or outside .github/workflows/; workflow YAML was not fetched.")
+
         changed_files: list[dict[str, Any]] = []
         comparison: dict[str, Any] | None = None
         if baseline is not None:
@@ -332,6 +375,17 @@ class EvidenceCollector:
             "baseline_run": _run_summary(baseline),
             "target_jobs": [_job_summary(job) for job in target_jobs],
             "baseline_jobs": [_job_summary(job) for job in baseline_jobs],
+            "workflow_config": workflow_config,
+            "comparison_summary": (
+                {
+                    "status": comparison.get("status"),
+                    "ahead_by": comparison.get("ahead_by"),
+                    "behind_by": comparison.get("behind_by"),
+                    "total_commits": comparison.get("total_commits"),
+                }
+                if comparison is not None
+                else None
+            ),
             "changed_files": changed_files,
             "failed_job_logs": failed_job_logs,
             "warnings": warnings,
