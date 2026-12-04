@@ -26,10 +26,10 @@ MAX_COMPARE_FILES = 100
 MAX_BASELINE_PAGES = 5
 
 _SECRET_PATTERNS = [
-    (re.compile(r"(?i)(authorization\\s*:\\s*(?:bearer|token)\\s+)[^\\s]+"), r"\\1[REDACTED]"),
-    (re.compile(r"(?i)((?:password|passwd|secret|api[_-]?key|access[_-]?token)\\s*[:=]\\s*)['\\"]?[^\\s'\\"]+"), r"\\1[REDACTED]"),
-    (re.compile(r"\\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\\b"), "[REDACTED_GITHUB_TOKEN]"),
-    (re.compile(r"\\bAKIA[0-9A-Z]{16}\\b"), "[REDACTED_AWS_ACCESS_KEY]"),
+    (re.compile(r"(?i)(authorization\s*:\s*(?:bearer|token)\s+)[^\s]+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)((?:password|passwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*)['\"]?[^\s'\"]+"), r"\1[REDACTED]"),
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"), "[REDACTED_GITHUB_TOKEN]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_AWS_ACCESS_KEY]"),
 ]
 
 
@@ -52,7 +52,7 @@ def _truncate_log(text: str, limit: int = MAX_LOG_CHARS) -> tuple[str, bool]:
     if len(text) <= limit:
         return text, False
     half = limit // 2
-    marker = "\\n...[middle of log omitted by Pipeline Replay size limit]...\\n"
+    marker = "\n...[middle of log omitted by Pipeline Replay size limit]...\n"
     return text[:half] + marker + text[-half:], True
 
 
@@ -203,10 +203,10 @@ class GitHubClient:
                 for name in sorted(archive.namelist()):
                     if name.lower().endswith(".txt") and not name.endswith("/"):
                         parts.append(
-                            f"--- {name} ---\\n"
+                            f"--- {name} ---\n"
                             + archive.read(name).decode("utf-8", errors="replace")
                         )
-            return "\\n".join(parts)
+            return "\n".join(parts)
         return payload.decode("utf-8", errors="replace")
 
 
@@ -367,7 +367,7 @@ def main() -> int:
         os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
         with open(output_path, "w", encoding="utf-8") as output:
             json.dump(bundle, output, indent=2, ensure_ascii=False)
-            output.write("\\n")
+            output.write("\n")
         print(f"Evidence bundle saved to {output_path}")
         print(f"Baseline found: {'yes' if bundle['baseline_run'] else 'no'}")
         print(f"Failed jobs captured: {len(bundle['failed_job_logs'])}")
