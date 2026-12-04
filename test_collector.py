@@ -1,6 +1,3 @@
-import io
-import zipfile
-
 import pytest
 
 from collector import EvidenceCollector, redact_secrets, _truncate_log
@@ -17,6 +14,7 @@ class FakeGitHubClient:
             "run_number": 4,
             "workflow_id": 12,
             "name": "Python CI",
+            "path": ".github/workflows/ci.yml",
             "head_branch": "main",
             "head_sha": "failed-sha",
             "event": "push",
@@ -47,6 +45,7 @@ class FakeGitHubClient:
                     "run_number": 3,
                     "workflow_id": 12,
                     "head_branch": "main",
+                    "path": ".github/workflows/ci.yml",
                     "head_sha": "green-sha",
                     "event": "push",
                     "status": "completed",
@@ -130,6 +129,10 @@ def test_collects_failed_run_against_previous_successful_run():
     assert bundle["target_run"]["id"] == 404
     assert bundle["baseline_run"]["id"] == 403
     assert bundle["changed_files"][0]["filename"] == "app.py"
+    assert bundle["workflow_config"]["path"] == ".github/workflows/ci.yml"
+    assert bundle["workflow_config"]["changed_between_runs"] is False
+    assert bundle["workflow_config"]["target_sha256"]
+    assert bundle["comparison_summary"]["total_commits"] is None
     assert client.comparison == ("green-sha", "failed-sha")
     assert client.downloaded_job_ids == [5001]
     assert "expected 5, got 6" in bundle["failed_job_logs"][0]["content"]
@@ -169,7 +172,7 @@ def test_truncates_oversized_logs_and_marks_them():
     text, truncated = _truncate_log("x" * 100, limit=20)
 
     assert truncated is True
-    assert len(text) > 20  # includes an explanatory omission marker
+    assert len(text) <= 20
     assert "middle of log omitted" in text
 
 
