@@ -1,0 +1,43 @@
+name: Collect Pipeline Replay evidence
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Completed failed GitHub Actions run ID to inspect"
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Collect evidence bundle
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          python collector.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$TARGET_RUN_ID" \
+            --output "evidence/run-$TARGET_RUN_ID.json"
+
+      - name: Upload local evidence bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-replay-evidence-${{ inputs.run_id }}
+          path: evidence/run-${{ inputs.run_id }}.json
+          if-no-files-found: error
+          retention-days: 3
