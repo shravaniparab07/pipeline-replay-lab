@@ -54,7 +54,9 @@ def _truncate_log(text: str, limit: int = MAX_LOG_CHARS) -> tuple[str, bool]:
     if len(text) <= limit:
         return text, False
     marker = "\n...[middle of log omitted by Pipeline Replay size limit]...\n"
-    available = max(0, limit - len(marker))
+    if limit <= len(marker):
+        return text[:limit], True
+    available = limit - len(marker)
     first = available // 2
     last = available - first
     return text[:first] + marker + (text[-last:] if last else ""), True
