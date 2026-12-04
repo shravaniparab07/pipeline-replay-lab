@@ -322,6 +322,8 @@ class EvidenceCollector:
             "target_sha": target.get("head_sha"),
             "baseline_content": None,
             "target_content": None,
+            "baseline_sha256": None,
+            "target_sha256": None,
             "changed_between_runs": None,
         }
         if workflow_path.startswith(".github/workflows/"):
@@ -329,10 +331,18 @@ class EvidenceCollector:
                 workflow_config["target_content"] = self.client.get_file_content(
                     self.repository, workflow_path, target["head_sha"]
                 )
+                if workflow_config["target_content"] is not None:
+                    workflow_config["target_sha256"] = hashlib.sha256(
+                        workflow_config["target_content"].encode("utf-8")
+                    ).hexdigest()
                 if baseline is not None:
                     workflow_config["baseline_content"] = self.client.get_file_content(
                         self.repository, workflow_path, baseline["head_sha"]
                     )
+                    if workflow_config["baseline_content"] is not None:
+                        workflow_config["baseline_sha256"] = hashlib.sha256(
+                            workflow_config["baseline_content"].encode("utf-8")
+                        ).hexdigest()
                 if workflow_config["baseline_content"] is not None:
                     workflow_config["changed_between_runs"] = (
                         workflow_config["baseline_content"] != workflow_config["target_content"]
