@@ -28,6 +28,19 @@ It produces a local JSON evidence bundle. It does not write to GitHub, execute w
 - A GitHub token with repository **Actions: read** and **Contents: read** permissions for the target repository.
 - No third-party Python dependencies for the collector itself.
 
+## Local Dashboard v0.1
+
+The optional Streamlit dashboard reviews an existing evidence bundle locally. It includes a controlled failure demo that works without a GitHub token or network access, and accepts one uploaded JSON bundle up to 25 MB. Uploaded evidence is processed in memory and is not saved by the dashboard. The dashboard does not contact GitHub or execute bundle contents.
+
+Install the dashboard dependency and start the app from the repository root:
+
+```powershell
+python -m pip install -r requirements-dashboard.txt
+python -m streamlit run dashboard.py
+```
+
+Choose **Controlled demo** in the sidebar to load `tests/fixtures/controlled_failure.json`, or choose **Upload JSON** to select a Pipeline Replay evidence bundle with supported `schema_version` `0.1`. Click **Diagnose** to run the existing deterministic diagnosis engine. Results are suspected causes based on captured evidence; the dashboard does not confirm a root cause.
+
 For public repositories, some API endpoints may be accessible without authentication, but use a least-privilege token for consistent access and rate limits.
 
 ## Run the tests
@@ -76,7 +89,7 @@ This run ID is the controlled off-by-one failure from the lab experiment. Its ex
 - Includes at most 100 changed files and 200,000 characters per failed-job log.
 - Redaction is best-effort and is not a substitute for preventing secrets from entering logs.
 - Captures GitHub-reported metadata, workflow YAML and job logs; full runner environment capture is a later workflow-instrumentation task.
-- Does not yet infer root causes. The next layer will normalize this bundle into evidence items and run deterministic diagnosis rules.
+- Diagnosis remains evidence-based and deterministic; a suspected result is not a confirmed root cause.
 
 ## Safety
 
