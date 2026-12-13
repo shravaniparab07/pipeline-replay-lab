@@ -1,96 +1,107 @@
-# Pipeline Replay Lab
+# Pipeline Replay
 
-Experimental repository for developing and validating Pipeline Replay, a GitHub Actions failure-diagnosis tool.
+**Evidence-backed diagnosis hypotheses for GitHub Actions failures.**
 
-## Current experiment
+## Problem
 
-- Run #3 is the successful baseline.
-- Run #4 deliberately introduced an off-by-one regression in `app.py`.
-- The regression was diagnosed manually by comparing the two runs, their job steps, logs and commit diff.
-- The `feature/evidence-collector` branch contains the first read-only collector implementation.
+When a CI run fails, useful clues are spread across job and step results, logs, workflow configuration, and code changes. Bringing those clues together takes time, and a plausible explanation can be mistaken for a confirmed cause. Pipeline Replay collects a bounded evidence set and makes its deterministic analysis reviewable.
 
-## Evidence Collector v0.1
+## What Pipeline Replay does
 
-The collector retrieves:
+For a selected completed GitHub Actions run with a `failure` or `timed_out` conclusion, Pipeline Replay creates a local JSON evidence bundle. When available, it compares the selected run with the latest earlier successful run for the same workflow, branch, and event. Its deterministic rules produce a suspected category, confidence, evidence provenance, alternative hypotheses, and a suggested confirmation step. The optional Streamlit dashboard presents the bundle and diagnosis locally. Diagnoses are hypotheses and do not confirm root cause.
 
-1. A selected failed or timed-out GitHub Actions run.
-2. The most recent earlier successful run for the same workflow, branch and event.
-3. Job and step summaries for both runs.
-4. Logs for failed/timed-out jobs, with best-effort secret redaction and a size limit.
-5. Workflow YAML at both commit SHAs, including SHA-256 fingerprints.
-6. Changed-file metadata and patches between the baseline and failed commit.
+## Key features
 
-It produces a local JSON evidence bundle. It does not write to GitHub, execute workflow code, modify source files, or upload collected logs.
+- **GitHub Actions evidence collection:** Run metadata, job and step summaries, failed-job logs, workflow YAML, and changed-file metadata and patches.
+- **Successful and selected failed-run comparison:** Selects an earlier successful run matching workflow, branch, and event when available.
+- **Deterministic diagnosis engine:** Rules cover application regressions, dependency installation failures, dependency runtime import failures, and workflow regressions; otherwise the result is inconclusive.
+- **Evidence provenance and confidence:** Reports JSON paths, log or configuration excerpts, supporting and contradictory evidence, missing evidence, alternatives, and high, medium, or low confidence.
+- **Local Streamlit dashboard:** Reviews the controlled demo fixture or one uploaded evidence JSON bundle.
 
-## Requirements
+## Architecture and workflow
 
-- Python 3.11+
-- A GitHub token with repository **Actions: read** and **Contents: read** permissions for the target repository.
-- No third-party Python dependencies for the collector itself.
+```mermaid
+flowchart LR
+    A[GitHub Actions run] -->|GitHub REST API, read-only| B[collector.py]
+    B --> C[Local JSON evidence bundle]
+    D[Controlled demo fixture] --> E[dashboard.py]
+    C --> E
+    E --> F[dashboard_core.py<br/>local loading and presentation]
+    F --> G[diagnosis.py<br/>deterministic rules]
+    G --> H[Suspected category, confidence,<br/>evidence and confirmation guidance]
+```
 
-## Local Dashboard v0.1
+## Technology stack
 
-The optional Streamlit dashboard reviews an existing evidence bundle locally. It includes a controlled failure demo that works without a GitHub token or network access, and accepts one uploaded JSON bundle up to 25 MB. Uploaded evidence is processed in memory and is not saved by the dashboard. The dashboard does not contact GitHub or execute bundle contents.
+- Python 3.11 or newer
+- Python standard library for collection and diagnosis
+- GitHub REST API for Actions and repository evidence
+- Streamlit for the optional local dashboard
+- pytest for tests
 
-Install the dashboard dependency and start the app from the repository root:
+## Installation and prerequisites
+
+Clone the repository and run commands from its root. The collector and diagnosis engine have no third-party runtime dependencies. Install pytest to run the test suite:
+
+```bash
+python -m pip install pytest
+```
+
+The dashboard dependency is declared in `requirements-dashboard.txt` and installed in the dashboard section below. Evidence collection requires a GitHub token with **Actions: read** and **Contents: read** access to the target repository. The collector reads `GITHUB_TOKEN` or `GH_TOKEN`; keep credentials in the shell environment and out of source code.
+
+## Evidence collector usage
+
+Use a token for a repository you are authorized to inspect. Replace `OWNER/REPO` and `RUN_ID` with the target repository and a completed failed or timed-out run.
+
+**Windows PowerShell**
 
 ```powershell
+$env:GITHUB_TOKEN = "YOUR_TOKEN"
+python collector.py --repo OWNER/REPO --run-id RUN_ID
+```
+
+**macOS / Linux**
+
+```bash
+export GITHUB_TOKEN="YOUR_TOKEN"
+python collector.py --repo OWNER/REPO --run-id RUN_ID
+```
+
+`GH_TOKEN` may be used instead of `GITHUB_TOKEN`. `--output PATH` selects a different output destination; by default the bundle is written to `evidence/run-<id>.json`. The CLI also accepts `GITHUB_REPOSITORY` and `GITHUB_RUN_ID` as defaults for `--repo` and `--run-id`.
+
+## Dashboard startup and demo
+
+From the repository root, install the dashboard dependency and start Streamlit:
+
+```bash
 python -m pip install -r requirements-dashboard.txt
 python -m streamlit run dashboard.py
 ```
 
-Choose **Controlled demo** in the sidebar to load `tests/fixtures/controlled_failure.json`, or choose **Upload JSON** to select a Pipeline Replay evidence bundle with supported `schema_version` `0.1`. Click **Diagnose** to run the existing deterministic diagnosis engine. Results are suspected causes based on captured evidence; the dashboard does not confirm a root cause.
+Choose **Controlled demo** to load `tests/fixtures/controlled_failure.json`; it works without a GitHub token or network access. Choose **Upload JSON** to load one evidence bundle with `schema_version` `0.1` (maximum 25 MB), then select **Diagnose**. Uploaded JSON is processed in memory and is not saved by the dashboard.
 
-For public repositories, some API endpoints may be accessible without authentication, but use a least-privilege token for consistent access and rate limits.
+## Running tests
 
-## Run the tests
+From the repository root, run:
 
 ```bash
-python -m pip install pytest
 python -m pytest -q
 ```
 
-## Collect evidence
+## Security and privacy
 
-Set a token in your shell; do not commit it or put it in source code.
-
-Windows PowerShell:
-
-```powershell
-$env:GITHUB_TOKEN = "YOUR_TOKEN"
-python collector.py --repo shravaniparab07/pipeline-replay-lab --run-id 47331029417
-```
-
-macOS / Linux:
-
-```bash
-export GITHUB_TOKEN="YOUR_TOKEN"
-python collector.py --repo shravaniparab07/pipeline-replay-lab --run-id 47331029417
-```
-
-By default, the JSON bundle is saved under `evidence/run-<id>.json`. Treat that file as potentially sensitive: logs can contain application data even after common token patterns are redacted. Review before sharing it.
-
-
-## Validate the collector through GitHub Actions
-
-The `Collect Pipeline Replay evidence` workflow is a manual, read-only test harness. After this pull request is merged into the repository's default branch:
-
-1. Open the repository's **Actions** tab.
-2. Select **Collect Pipeline Replay evidence**.
-3. Click **Run workflow** and provide the failed run ID `47331029417`.
-4. Download the `pipeline-replay-evidence-47331029417` artifact and inspect the JSON bundle.
-
-This run ID is the controlled off-by-one failure from the lab experiment. Its expected baseline is the earlier successful run #3. The manual workflow uses a short-lived GitHub Actions token with only Actions read and Contents read permissions. GitHub requires a `workflow_dispatch` workflow file to exist on the default branch before it can be manually triggered.
+- The collector uses read-only GitHub API operations. It does not rerun workflows, execute repository code, modify repository or source files, post comments, or write changes to GitHub. It does write the collected JSON evidence bundle locally to the configured output path.
+- Use a least-privilege token and never commit credentials or put them in source code.
+- Log redaction is best-effort, not a guarantee. Treat evidence bundles as potentially sensitive and review them before sharing.
+- The local dashboard does not contact GitHub or execute uploaded bundle contents. Uploaded evidence is processed in memory, not saved by the dashboard.
+- Collect evidence only from repositories you are authorized to inspect.
 
 ## Known v0.1 limitations
 
-- Collects only the first 100 jobs returned for a run.
-- Searches up to 500 recent successful runs for a baseline.
-- Includes at most 100 changed files and 200,000 characters per failed-job log.
-- Redaction is best-effort and is not a substitute for preventing secrets from entering logs.
-- Captures GitHub-reported metadata, workflow YAML and job logs; full runner environment capture is a later workflow-instrumentation task.
-- Diagnosis remains evidence-based and deterministic; a suspected result is not a confirmed root cause.
-
-## Safety
-
-This is a read-only collector. It does not rerun workflows, execute repository scripts, post comments, or change repository contents. Do not run it on repositories you are not authorized to inspect.
+- Evidence collection supports GitHub Actions only; this is not a general CI/CD platform integration.
+- The collector includes up to the first 100 jobs returned for a run and searches up to five pages (at most 500 runs) for an earlier successful baseline.
+- It includes at most 100 changed files and 200,000 characters per failed-job log; longer logs are truncated.
+- A matching baseline may not be found. API failures and unavailable metadata can leave bundle sections incomplete; collection warnings are recorded.
+- Collected data includes GitHub-reported metadata, workflow YAML, job and step summaries, and failed-job logs. It does not capture the full runner environment or installed dependency inventory.
+- Diagnosis rules cover limited evidence patterns. Results can be inconclusive; confidence reflects captured evidence, and confirmation remains unrun.
+- The dashboard supports evidence schema version `0.1` and one uploaded JSON bundle at a time, up to 25 MB.
