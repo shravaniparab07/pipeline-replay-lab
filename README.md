@@ -80,6 +80,20 @@ python -m streamlit run dashboard.py
 
 Choose **Controlled demo** to load `tests/fixtures/controlled_failure.json`; it works without a GitHub token or network access. Choose **Upload JSON** to load one evidence bundle with `schema_version` `0.1` (maximum 25 MB), then select **Diagnose**. Uploaded JSON is processed in memory and is not saved by the dashboard.
 
+## Dashboard screenshots
+
+### Real evidence overview
+
+![Run comparison, repository metadata, and uploaded evidence](docs/screenshots/real-evidence-overview.png)
+
+*An overview of the run comparison, repository metadata, and uploaded evidence.*
+
+### Diagnosis and evidence
+
+![Suspected application regression, confidence, and supporting evidence](docs/screenshots/diagnosis-evidence.png)
+
+*The suspected application regression alongside its confidence and supporting evidence.*
+
 ## Running tests
 
 From the repository root, run:
