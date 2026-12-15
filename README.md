@@ -84,7 +84,7 @@ Choose **Controlled demo** to load `tests/fixtures/controlled_failure.json`; it 
 
 ### Real evidence overview
 
-![Run comparison, repository metadata, and uploaded evidence](docs/screenshots/real-evidence-overview.png)
+![Run comparison, repository metadata, and uploaded evidence](docs/screenshots/real-evidence-overview.jpg)
 
 *An overview of the run comparison, repository metadata, and uploaded evidence.*
 
