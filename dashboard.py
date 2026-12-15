@@ -616,7 +616,7 @@ def _render_bundle(bundle: dict[str, Any], diagnosis: dict[str, Any]) -> None:
                             for section_number, section in enumerate(sections, 1):
                                 with st.expander(f"Exact log section · {step_name} · {section_number}"):
                                     st.caption(section["marker"])
-                                    st.code("\\n".join(section["lines"]) or "Section is empty.", language="text")
+                                    st.code("\n".join(section["lines"]) or "Section is empty.", language="text")
 
     st.markdown("<div class='pr-section-kicker'>04 / Code changes</div>", unsafe_allow_html=True)
     st.subheader("Changed files")
@@ -780,14 +780,14 @@ else:
         st.session_state.pop("diagnosis_result", None)
 
     _page_header(bundle.get("repository"))
+    bundle_char_count = len(json.dumps(bundle, ensure_ascii=False))
     st.markdown(
         f"""
         <div class="pr-load-strip">
           <div><strong>Evidence bundle ready</strong> · Loaded locally in memory</div>
-          <div class="pr-load-meta">Schema {_pretty(bundle.get("schema_version"))} · "
-          f"{len(json.dumps(bundle, ensure_ascii=False)):,} characters</div>
+          <div class="pr-load-meta">Schema {_pretty(bundle.get("schema_version"))} · {bundle_char_count:,} characters</div>
         </div>
-        """.replace('"          <div class="pr-load-meta">Schema', '          <div class="pr-load-meta">Schema'),
+        """,
         unsafe_allow_html=True,
     )
 
