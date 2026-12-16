@@ -60,17 +60,30 @@ def _parse_changed_expression(
         function, left, right, sign, magnitude = return_match.groups()
         delta = int(magnitude) * (1 if sign == "+" else -1)
         expression_line = expression["line_start"]
-        definitions = [
-            item
-            for item in evidence
-            if item.get("path") == path
-            and isinstance(item.get("line_start"), int)
-            and item["line_start"] < expression_line
-            and re.search(
-                rf"\bdef\s+{re.escape(function)}\s*\(",
-                str(item.get("excerpt", "")),
-            )
-        ]
+        parameter = r"([A-Za-z_]\w*)(?:\s*:\s*[^,)=]+)?"
+        definition_pattern = re.compile(
+            rf"\bdef\s+{re.escape(function)}\s*\(\s*{parameter}\s*,\s*{parameter}\s*\)"
+        )
+        definitions = []
+        patch_lines = (
+            changed_file.get("patch", "").splitlines()
+            if isinstance(changed_file.get("patch"), str)
+            else []
+        )
+        for item in evidence:
+            line_number = item.get("line_start")
+            if (
+                item.get("path") != path
+                or not isinstance(line_number, int)
+                or line_number >= expression_line
+                or line_number < 1
+                or line_number > len(patch_lines)
+                or patch_lines[line_number - 1] != item.get("excerpt")
+            ):
+                continue
+            definition_match = definition_pattern.search(str(item.get("excerpt", "")))
+            if definition_match and definition_match.groups() == (left, right):
+                definitions.append(item)
         if not definitions:
             continue
         definition = max(definitions, key=lambda item: item["line_start"])
