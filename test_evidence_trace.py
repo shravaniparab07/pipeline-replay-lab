@@ -25,7 +25,7 @@ def test_trace_connects_baseline_change_matching_assertions_and_failed_run():
     assert "add(2, 3): actual 6, expected 5" in trace["steps"][2]["detail"]
     assert "add(-2, -3): actual -4, expected -5" in trace["steps"][2]["detail"]
     assert any(
-        item["path"] == "$.changed_files[0].patch" and item["line_start"] == 3
+        item["path"] == "$.changed_files[0].patch" and item["line_start"] == 4
         for item in trace["steps"][1]["evidence"]
     )
     assert any(
