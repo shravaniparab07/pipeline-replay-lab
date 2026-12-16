@@ -57,7 +57,7 @@ def _parse_changed_expression(
         )
         if not return_match:
             continue
-        function, left, right, sign, magnitude = return_match.groups()
+        left, right, sign, magnitude = return_match.groups()
         delta = int(magnitude) * (1 if sign == "+" else -1)
         expression_line = expression["line_start"]
         parameter = r"([A-Za-z_]\w*)(?:\s*:\s*[^,)=]+)?"
