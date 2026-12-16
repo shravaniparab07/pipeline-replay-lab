@@ -744,7 +744,7 @@ def _render_bundle(bundle: dict[str, Any], diagnosis: dict[str, Any]) -> None:
                 st.markdown(f"**{alt_category}**")
                 _evidence_list("Alternative supporting evidence", alternative.get("supporting_evidence"))
 
-    st.markdown("<div class='pr-section-kicker'>06 / Human confirmation</div>", unsafe_allow_html=True)
+    st.markdown("<div class='pr-section-kicker'>07 / Human confirmation</div>", unsafe_allow_html=True)
     st.subheader("Minimal confirmation step")
     confirmation = diagnosis.get("confirmation")
     if isinstance(confirmation, dict):
