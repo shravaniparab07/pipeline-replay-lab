@@ -230,7 +230,19 @@ def build_regression_trace(
         if not isinstance(step.get("name"), str):
             continue
 
-        pairs = _matching_assertion_pairs(evidence, log_index, function, delta)
+        log_content = log.get("content")
+        if not isinstance(log_content, str):
+            continue
+        log_lines = log_content.splitlines()
+        verified_log_evidence = [
+            item
+            for item in evidence
+            if item.get("path") == f"$.failed_job_logs[{log_index}].content"
+            and isinstance(item.get("line_start"), int)
+            and 1 <= item["line_start"] <= len(log_lines)
+            and log_lines[item["line_start"] - 1] == item.get("excerpt")
+        ]
+        pairs = _matching_assertion_pairs(verified_log_evidence, log_index, function, delta)
         if len(pairs) < 2:
             continue
 
