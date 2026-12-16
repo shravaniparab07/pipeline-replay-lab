@@ -149,13 +149,13 @@ def _matching_assertion_pairs(
                 and expected == sum(arguments)
                 and actual == expected + delta
             ):
-                pairs[arguments] = {
+                pairs.setdefault(arguments, {
                     "arguments": arguments,
                     "actual": actual,
                     "expected": expected,
                     "assertion": _line_ref(assertion),
                     "call": _line_ref(call),
-                }
+                })
                 break
 
     return list(pairs.values())
