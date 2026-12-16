@@ -68,6 +68,12 @@ def _parse_changed_expression(
             if isinstance(changed_file.get("patch"), str)
             else []
         )
+        if (
+            expression_line < 1
+            or expression_line > len(patch_lines)
+            or patch_lines[expression_line - 1] != expression.get("excerpt")
+        ):
+            continue
         for item in evidence:
             line_number = item.get("line_start")
             if (
