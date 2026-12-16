@@ -7,8 +7,6 @@ from typing import Any, Mapping
 
 
 _PATCH_PATH = re.compile(r"^\$\.changed_files\[(\d+)\]\.patch$")
-_LOG_PATH = re.compile(r"^\$\.failed_job_logs\[(\d+)\]\.content$")
-
 
 def _structured_ref(path: str, value: Any) -> dict[str, Any]:
     return {
@@ -62,7 +60,7 @@ def _parse_changed_expression(
         expression_line = expression["line_start"]
         parameter = r"([A-Za-z_]\w*)(?:\s*:\s*[^,)=]+)?"
         definition_pattern = re.compile(
-            rf"\bdef\s+{re.escape(function)}\s*\(\s*{parameter}\s*,\s*{parameter}\s*\)"
+            rf"\bdef\s+([A-Za-z_]\w*)\s*\(\s*{parameter}\s*,\s*{parameter}\s*\)"
         )
         definitions = []
         patch_lines = (
@@ -82,11 +80,14 @@ def _parse_changed_expression(
             ):
                 continue
             definition_match = definition_pattern.search(str(item.get("excerpt", "")))
-            if definition_match and definition_match.groups() == (left, right):
-                definitions.append(item)
+            if definition_match and definition_match.groups()[1:] == (left, right):
+                definitions.append((definition_match.group(1), item))
         if not definitions:
             continue
-        definition = max(definitions, key=lambda item: item["line_start"])
+        function, definition = max(
+            definitions,
+            key=lambda row: row[1]["line_start"],
+        )
         candidates.append(
             (file_index, filename, function, delta, definition, expression)
         )
