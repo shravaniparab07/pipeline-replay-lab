@@ -13,6 +13,8 @@ os.environ["STREAMLIT_BROWSER_GATHER_USAGE_STATS"] = "false"
 
 import streamlit as st
 
+from evidence_trace import build_regression_trace
+
 from dashboard_core import (
     MAX_UPLOAD_BYTES,
     EvidenceLoadError,
@@ -677,6 +679,37 @@ def _render_bundle(bundle: dict[str, Any], diagnosis: dict[str, Any]) -> None:
             st.metric("Contradictory evidence", contradiction_count)
         with evidence_cols[2]:
             st.metric("Missing evidence", missing_count)
+
+    trace = build_regression_trace(bundle, diagnosis)
+    if diagnosis.get("category") == "application_regression":
+        st.markdown("<div class='pr-section-kicker'>06 / Evidence correlation</div>", unsafe_allow_html=True)
+        st.subheader("Regression evidence chain")
+        if trace is None:
+            st.info(
+                "A complete regression chain could not be assembled from the captured evidence. "
+                "No ambiguous code-to-log or log-to-step relationship is inferred."
+            )
+        else:
+            st.caption(
+                "A deterministic sequence of captured evidence. Each stage retains its source path "
+                "and original line reference."
+            )
+            with st.container(border=True):
+                for index, step in enumerate(trace["steps"], 1):
+                    number_col, detail_col = st.columns([0.35, 5], gap="small")
+                    with number_col:
+                        st.markdown(f"**{index:02d}**")
+                    with detail_col:
+                        st.markdown(f"**{step['title']}**")
+                        st.write(step["detail"])
+                        refs = step.get("evidence", [])
+                        with st.expander(f"Inspect source evidence ({len(refs)})"):
+                            for reference in refs:
+                                display = evidence_display(reference)
+                                st.caption(f"{display['path']} · {display['line_label']}")
+                                st.code(str(display["excerpt"]), language=None)
+            st.info(trace["interpretation"])
+            st.caption(trace["limitation"])
 
     _evidence_list("Supporting evidence", support, expanded=True)
     _evidence_list("Contradictory evidence", contradictions)
