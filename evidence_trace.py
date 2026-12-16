@@ -321,8 +321,8 @@ def build_regression_trace(
             {
                 "title": "Source expression changed",
                 "detail": (
-                    f"{filename} changes {function} so its two arguments are adjusted "
-                    f"by {delta:+d}."
+                    f"{filename} changes {function} to return the sum of its two arguments, "
+                    f"then applies an additional offset of {delta:+d}."
                 ),
                 "evidence": [
                     _line_ref(definition),
