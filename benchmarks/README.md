@@ -6,44 +6,42 @@ Dataset: https://huggingface.co/datasets/icmlbenchname/ci-builds-repair
 
 The dataset card describes 68 Python GitHub Actions examples with a failing commit, a later successful-fix commit, workflow content, failed-step logs, changed files, and a fail-to-fix source diff.
 
-## Why this dataset
+## What is preserved and what is missing
 
-The preparation script verifies both commit SHAs against real GitHub Actions runs. It obtains actual run and job metadata, failed-job logs, workflow versions, and commit comparisons through Pipeline Replay's existing read-only GitHub collector. Cases that cannot be verified are counted as skipped.
+The dataset preserves the failed-step logs, workflow text, commit SHAs, and source diff. It does not preserve the original GitHub Actions run IDs, complete job metadata, successful baseline job outcomes, or both workflow-file versions.
 
-The dataset is small (68 rows) and only contains Python examples. Treat it as a pilot, not a representative estimate of performance across all GitHub Actions.
+The preparation script therefore:
+- Preserves the real log text, failed step labels, workflow text, commit SHAs, and source diffs.
+- Reverses the fail-to-fix diff so the diagnosis engine sees the failing code relative to the successful fix.
+- Uses synthetic identifiers only as internal join keys for normalized run/job objects.
+- Leaves baseline_jobs empty and baseline workflow content unavailable. The diagnosis engine must not invent job-level success or workflow history that the dataset does not contain.
+
+This is a normalized research-dataset bundle, not an original collector output. It is suitable for testing diagnosis behavior against preserved failure evidence, but it does not test real run selection or complete source-to-job provenance.
 
 ## Important temporal caveat
 
-The dataset pair is a failed commit followed by a successful fix commit. Pipeline Replay's normal collector chooses an earlier last-green run. This benchmark instead uses the paired successful fix run as the comparison baseline and reverses the fail-to-fix patch so the diagnosis engine sees the failing code relative to the successful code.
+Each pair is a failed commit followed by a successful fix commit. Pipeline Replay's normal collector chooses an earlier last-green run. This pilot uses the paired successful fix commit as the comparison baseline and reverses the source diff.
 
-This tests whether the existing diagnosis rules can explain real failure/fix pairs. It does not evaluate whether Pipeline Replay selects the correct historical last-green run. The resulting bundles are used by the evaluator, not as historical run-selection claims in the dashboard.
-
-Cases are retained only when the failed and successful commit SHAs map to real GitHub Actions runs with the same workflow ID, workflow name, branch, and event, and real target/baseline jobs and failed-job logs are available. Cases that do not meet these conditions are recorded as skipped.
+This tests whether existing diagnosis rules can explain real failure/fix pairs. It does not evaluate whether Pipeline Replay selects the correct historical last-green run. Do not use these bundles to make claims about temporal regression detection or exact run/job collection.
 
 ## Collection
 
-No additional Python package is required for the benchmark scripts. Dataset rows are fetched from the Hugging Face dataset-viewer API; workflow evidence is collected with Pipeline Replay's existing GitHub REST client.
-
-Set a GitHub token with Actions: read and Contents: read access to the public repositories:
-
-    $env:GITHUB_TOKEN = "YOUR_TOKEN"
-
-Never put the token in source code or commit it.
+No additional Python package or GitHub token is required. Dataset rows are fetched from the Hugging Face dataset-viewer API.
 
 From the repository root:
 
     python scripts/prepare_ci_build_repair_benchmark.py --limit 10 --seed 20261218
 
 The script writes local files under .benchmark/ci-builds-repair/:
-- manifest.json records sampling, verified pairs, and skipped cases.
-- bundles/ stores the evidence JSON files.
+- manifest.json records sampling, normalization, and skipped cases.
+- bundles/ stores normalized evidence JSON files.
 - labels-template.csv is the independent annotation template.
 
-All benchmark files are ignored by Git. Captured logs may contain sensitive data even after best-effort redaction; review them before sharing.
+All benchmark files are ignored by Git. Captured logs may contain sensitive data; review them before sharing.
 
 ## Independent annotation
 
-Fill gold_category, label_confidence, and label_basis in labels-template.csv using logs, changed source, workflow, and job/step evidence. Do this before viewing Pipeline Replay's predictions. Do not use the dataset difficulty field as a root-cause label; it measures repair difficulty, not diagnosis class.
+Fill gold_category, label_confidence, and label_basis in labels-template.csv using the real logs, changed source, and workflow evidence. Do this before viewing Pipeline Replay's predictions. Do not use the dataset difficulty field as a root-cause label; it measures repair difficulty, not diagnosis class.
 
 Allowed labels:
 - application_regression
@@ -52,9 +50,9 @@ Allowed labels:
 - workflow_regression
 - inconclusive
 
-Use inconclusive whenever the available evidence does not justify one supported category. Preserve uncertainty in annotator_notes. For a stronger evaluation, have two reviewers label independently and reconcile disagreements.
+Use inconclusive whenever the available evidence does not justify one supported category. Because baseline job outcomes and baseline workflow content are unavailable, application-regression and workflow-regression rules may correctly abstain. Record this limitation in annotator_notes where relevant.
 
-Save the completed file as labels.csv in the same folder.
+For a stronger evaluation, have two reviewers label independently and reconcile disagreements. Save the completed file as labels.csv in the same folder.
 
 ## Evaluation
 
@@ -62,10 +60,10 @@ Save the completed file as labels.csv in the same folder.
 
 The report includes coverage, abstention rate, overall accuracy, selective accuracy/error, per-category precision/recall/F1, a confusion matrix, and false-positive/false-negative counts.
 
-No accuracy score should be published until the labels are independently reviewed. Always report sample seed, attempted/verified/skipped/labeled counts, the temporal caveat, and the annotation protocol.
+No accuracy score should be published until the labels are independently reviewed. Always report sample seed, attempted/prepared/skipped/labeled counts, the temporal caveat, the synthetic-structure caveat, and the annotation protocol.
 
 ## Limitations
 
-This pilot covers only the 68-row Python subset and only cases with verifiable matching GitHub Actions runs. The exact-run filter will reduce the sample and may introduce selection bias. The successful baseline is the paired post-failure fix run, not a prior last-green run. This pilot evaluates diagnosis on verified fix pairs; it is not a test of chronological regression detection, general CI-provider coverage, or every failure category.
+This pilot covers only the 68-row Python subset. It uses normalized structure because original workflow run IDs and full job-level evidence are not preserved. It has synthetic run/job identifiers, no baseline job conclusions, and no baseline workflow content. The successful baseline is the paired post-failure fix commit, not a prior last-green run. The exact coverage will therefore be limited, and an inconclusive result is preferable to inventing missing context.
 
 Do not compare its metrics directly to vendor-reported accuracy rates or to CiDiff's log-diffing results: those measure different tasks and use different evaluation protocols.
