@@ -433,10 +433,20 @@ def _workflow_rule(
         confirmation_test="Restore the prior workflow command in a temporary branch and rerun the workflow.",
     )
     config = bundle.get("workflow_config")
-    if not isinstance(config, dict) or config.get("changed_between_runs") is not True:
-        if isinstance(config, dict) and "changed_between_runs" in config:
-            h.contradictions.append(_value("$.workflow_config.changed_between_runs", config["changed_between_runs"]))
-        h.missing.append(_missing("$.workflow_config.changed_between_runs", "Workflow configuration is not recorded as changed."))
+    if not isinstance(config, dict):
+        h.missing.append(_missing("$.workflow_config", "Workflow configuration metadata is unavailable."))
+        return h
+    changed_status = config.get("changed_between_runs")
+    if changed_status is False:
+        h.contradictions.append(_value("$.workflow_config.changed_between_runs", False))
+        return h
+    if changed_status is not True:
+        h.missing.append(
+            _missing(
+                "$.workflow_config.changed_between_runs",
+                "Whether workflow configuration changed is unavailable or not a boolean value.",
+            )
+        )
         return h
     old_text, new_text = config.get("baseline_content"), config.get("target_content")
     if not isinstance(old_text, str) or not isinstance(new_text, str):
