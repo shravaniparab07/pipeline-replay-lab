@@ -674,11 +674,15 @@ def _render_bundle(bundle: dict[str, Any], diagnosis: dict[str, Any]) -> None:
         st.caption("The engine reports a suspected cause from captured evidence. It does not confirm root cause.")
         evidence_cols = st.columns(3, gap="medium")
         with evidence_cols[0]:
-            st.metric("Supporting evidence", support_count)
+            st.metric("Selected support", support_count)
         with evidence_cols[1]:
-            st.metric("Contradictory evidence", contradiction_count)
+            st.metric("Selected contradictions", contradiction_count)
         with evidence_cols[2]:
-            st.metric("Missing evidence", missing_count)
+            st.metric("Selected missing", missing_count)
+        st.caption(
+            "These counts apply only to the selected hypothesis. Each other diagnosis rule is "
+            "reviewed separately below; evidence from different rules is never combined."
+        )
 
     trace = build_regression_trace(bundle, diagnosis)
     if diagnosis.get("category") == "application_regression":
@@ -711,10 +715,10 @@ def _render_bundle(bundle: dict[str, Any], diagnosis: dict[str, Any]) -> None:
             st.info(trace["interpretation"])
             st.caption(trace["limitation"])
 
-    _evidence_list("Supporting evidence", support, expanded=True)
-    _evidence_list("Contradictory evidence", contradictions)
+    _evidence_list("Supporting evidence for selected hypothesis", support, expanded=True)
+    _evidence_list("Contradictory evidence for selected hypothesis", contradictions)
 
-    with st.expander(f"Missing evidence ({missing_count})"):
+    with st.expander(f"Missing evidence for selected hypothesis ({missing_count})"):
         if not isinstance(missing, list):
             st.info("Missing-evidence section is unavailable.")
         elif not missing:
@@ -735,14 +739,91 @@ def _render_bundle(bundle: dict[str, Any], diagnosis: dict[str, Any]) -> None:
         if not isinstance(alternatives, list):
             st.info("Alternative hypotheses are unavailable.")
         elif not alternatives:
-            st.caption("No alternative hypotheses reported.")
+            st.caption("No other hypothesis met its evidence gate.")
         else:
+            st.caption(
+                "Each candidate has its own evidence. These findings are not counted as "
+                "contradictions or missing evidence for the selected diagnosis."
+            )
             for alternative in alternatives:
                 if not isinstance(alternative, dict):
                     continue
-                alt_category = escape(str(alternative.get("category", "Unknown")).replace("_", " ").title())
-                st.markdown(f"**{alt_category}**")
-                _evidence_list("Alternative supporting evidence", alternative.get("supporting_evidence"))
+                alt_category = escape(
+                    str(alternative.get("category", "Unknown")).replace("_", " ").title()
+                )
+                alt_status = escape(
+                    str(alternative.get("status", "alternative")).replace("_", " ").title()
+                )
+                st.markdown(f"**{alt_category}** · {alt_status}")
+                _evidence_list(
+                    "Supporting evidence for this hypothesis",
+                    alternative.get("supporting_evidence"),
+                )
+                _evidence_list(
+                    "Contradictory evidence for this hypothesis",
+                    alternative.get("contradictory_evidence"),
+                )
+                alt_missing = alternative.get("missing_evidence")
+                alt_missing_count = len(alt_missing) if isinstance(alt_missing, list) else 0
+                with st.expander(f"Missing evidence for this hypothesis ({alt_missing_count})"):
+                    if not isinstance(alt_missing, list):
+                        st.info("Missing-evidence details are unavailable.")
+                    elif not alt_missing:
+                        st.caption("No missing evidence reported for this hypothesis.")
+                    else:
+                        for item in alt_missing:
+                            if isinstance(item, dict):
+                                path = escape(str(item.get("path", "Unknown path")))
+                                detail = escape(str(item.get("detail", "No detail available.")))
+                                st.markdown(
+                                    f"<div class='pr-evidence-head'><code>{path}</code></div><p>{detail}</p>",
+                                    unsafe_allow_html=True,
+                                )
+
+    hypothesis_reviews = diagnosis.get("hypothesis_reviews")
+    unqualified_reviews = [
+        item for item in hypothesis_reviews
+        if isinstance(item, dict) and item.get("gate_met") is not True
+    ] if isinstance(hypothesis_reviews, list) else []
+    with st.expander(f"Other rule evaluations ({len(unqualified_reviews)})"):
+        if not isinstance(hypothesis_reviews, list):
+            st.info("Per-hypothesis evidence review is unavailable in this diagnosis result.")
+        elif not unqualified_reviews:
+            st.caption("Every evaluated rule met its evidence gate or was represented above.")
+        else:
+            st.caption(
+                "These rules did not meet their evidence gate. Their evidence is shown separately "
+                "to explain why they were not selected."
+            )
+            for review in unqualified_reviews:
+                rule_category = escape(
+                    str(review.get("category", "Unknown")).replace("_", " ").title()
+                )
+                st.markdown(f"**{rule_category}** · Did not meet evidence gate")
+                _evidence_list(
+                    "Rule-specific supporting evidence",
+                    review.get("supporting_evidence"),
+                )
+                _evidence_list(
+                    "Rule-specific contradictory evidence",
+                    review.get("contradictory_evidence"),
+                )
+                rule_missing = review.get("missing_evidence")
+                rule_missing_count = len(rule_missing) if isinstance(rule_missing, list) else 0
+                with st.expander(f"Rule-specific missing evidence ({rule_missing_count})"):
+                    if not isinstance(rule_missing, list):
+                        st.info("Missing-evidence details are unavailable.")
+                    elif not rule_missing:
+                        st.caption("No missing evidence reported for this rule.")
+                    else:
+                        for item in rule_missing:
+                            if isinstance(item, dict):
+                                path = escape(str(item.get("path", "Unknown path")))
+                                detail = escape(str(item.get("detail", "No detail available.")))
+                                st.markdown(
+                                    f"<div class='pr-evidence-head'><code>{path}</code></div><p>{detail}</p>",
+                                    unsafe_allow_html=True,
+                                )
 
     st.markdown("<div class='pr-section-kicker'>07 / Human confirmation</div>", unsafe_allow_html=True)
     st.subheader("Minimal confirmation step")
