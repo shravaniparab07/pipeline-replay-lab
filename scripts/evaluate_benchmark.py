@@ -104,29 +104,29 @@ def compute_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
 def _load_labels(path: Path) -> dict[str, dict[str, str]]:
     with path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
-        required = {"image_tag", "gold_category"}
+        required = {"benchmark_id", "gold_category"}
         if not reader.fieldnames or not required.issubset(reader.fieldnames):
-            raise ValueError("Labels CSV must include image_tag and gold_category columns.")
+            raise ValueError("Labels CSV must include benchmark_id and gold_category columns.")
         labels: dict[str, dict[str, str]] = {}
         for row in reader:
-            image_tag = (row.get("image_tag") or "").strip()
-            if not image_tag:
+            benchmark_id = (row.get("benchmark_id") or "").strip()
+            if not benchmark_id:
                 continue
-            if image_tag in labels:
-                raise ValueError(f"Duplicate annotation for image_tag {image_tag!r}.")
+            if benchmark_id in labels:
+                raise ValueError(f"Duplicate annotation for benchmark_id {benchmark_id!r}.")
             category = (row.get("gold_category") or "").strip()
             if category not in VALID_CATEGORIES:
                 raise ValueError(
-                    f"Invalid gold_category for {image_tag!r}: {category!r}. "
+                    f"Invalid gold_category for {benchmark_id!r}: {category!r}. "
                     f"Use one of: {', '.join(sorted(VALID_CATEGORIES))}."
                 )
-            labels[image_tag] = row
+            labels[benchmark_id] = row
     return labels
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Evaluate Pipeline Replay on independently labeled BugSwarm bundles."
+        description="Evaluate Pipeline Replay on independently labeled CI Builds Repair pairs."
     )
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--labels", type=Path, required=True)
@@ -141,17 +141,17 @@ def main() -> int:
             raise ValueError("Manifest must contain an items list.")
 
         metadata = {
-            item["image_tag"]: item
+            item["benchmark_id"]: item
             for item in items
-            if isinstance(item, dict) and isinstance(item.get("image_tag"), str)
+            if isinstance(item, dict) and isinstance(item.get("benchmark_id"), str)
         }
         unknown = sorted(set(labels) - set(metadata))
         if unknown:
-            raise ValueError(f"Labels contain image_tags not present in the manifest: {unknown[:5]}")
+            raise ValueError(f"Labels contain benchmark_ids not present in the manifest: {unknown[:5]}")
 
         records = []
-        for image_tag, label in sorted(labels.items()):
-            item = metadata[image_tag]
+        for benchmark_id, label in sorted(labels.items()):
+            item = metadata[benchmark_id]
             bundle_path = (args.manifest.parent / item["bundle_path"]).resolve()
             bundle_root = args.manifest.parent.resolve()
             if bundle_root not in bundle_path.parents:
@@ -160,7 +160,7 @@ def main() -> int:
             result = diagnose(bundle)
             predicted = result.get("category", "inconclusive")
             records.append({
-                "image_tag": image_tag,
+                "benchmark_id": benchmark_id,
                 "repository": item.get("repository"),
                 "gold_category": label["gold_category"],
                 "predicted_category": predicted,
@@ -174,11 +174,8 @@ def main() -> int:
         report = {
             "dataset": manifest.get("dataset"),
             "dataset_version": manifest.get("dataset_version"),
-            "benchmark_scope": (
-                "GitHub Actions only; active, reproducible Python fail-pass pairs whose "
-                "BugSwarm passed build exactly matches the collector's selected baseline."
-            ),
-            "label_source": "Independent human annotations in the supplied labels CSV; BugSwarm patch classifications are not treated as root-cause labels.",
+            "benchmark_scope": manifest.get("temporal_caveat", "See manifest method and temporal caveat."),
+            "label_source": "Independent human annotations in the supplied labels CSV; dataset difficulty is not treated as a diagnosis label.",
             "metrics": metrics,
             "predictions": records,
         }
