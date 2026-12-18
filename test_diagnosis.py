@@ -239,6 +239,39 @@ def test_invalid_workflow_correlation_does_not_classify_generic_assertion(contro
     assert not any(item["category"] == "workflow_regression" for item in result["alternative_hypotheses"])
 
 
+def test_unknown_workflow_change_status_is_missing_not_contradictory(controlled_bundle):
+    bundle = copy.deepcopy(controlled_bundle)
+    bundle["workflow_config"]["changed_between_runs"] = None
+    result = diagnose(bundle)
+
+    review = _hypothesis_review(result, "workflow_regression")
+    assert any(
+        item["path"] == "$.workflow_config.changed_between_runs"
+        for item in review["missing_evidence"]
+    )
+    assert not any(
+        item["path"] == "$.workflow_config.changed_between_runs"
+        for item in review["contradictory_evidence"]
+    )
+
+
+def test_unchanged_workflow_configuration_is_contradictory_evidence(controlled_bundle):
+    bundle = copy.deepcopy(controlled_bundle)
+    bundle["workflow_config"]["changed_between_runs"] = False
+    result = diagnose(bundle)
+
+    review = _hypothesis_review(result, "workflow_regression")
+    assert any(
+        item["path"] == "$.workflow_config.changed_between_runs"
+        and item["excerpt"] == "False"
+        for item in review["contradictory_evidence"]
+    )
+    assert not any(
+        item["path"] == "$.workflow_config.changed_between_runs"
+        for item in review["missing_evidence"]
+    )
+
+
 def test_valid_workflow_command_correlation_cites_command_and_log(controlled_bundle):
     bundle = _workflow_case(
         copy.deepcopy(controlled_bundle),
