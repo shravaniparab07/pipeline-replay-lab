@@ -1,18 +1,17 @@
-"""Prepare a real-run CI Builds Repair diagnostic pilot.
+"""Normalize the public CI Builds Repair dataset for diagnosis evaluation.
 
-The public dataset provides failing and later successful-fix commit SHAs.
-For each sample, this script verifies matching GitHub Actions runs and
-collects their real metadata/logs. The public fix diff is reversed so the
-diagnosis engine sees the successful-fix code as the comparison baseline and
-the failing commit as the target. This is a fix-pair pilot, not a historical
-last-green-before-failure benchmark.
+The dataset preserves real failed-step logs and fail-to-fix diffs, but does
+not preserve GitHub Actions run IDs or full job metadata. This adapter creates
+explicitly synthetic structural identifiers, leaves unavailable baseline-job
+evidence missing, and reverses each fix diff into a pass-to-fail source diff.
+It does not claim to recreate an original GitHub Actions evidence bundle.
 """
+
 from __future__ import annotations
 
 import argparse
 import csv
 import json
-import os
 import random
 import re
 import sys
@@ -25,8 +24,6 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-
-from collector import EvidenceCollector, GitHubAPIError, GitHubClient, _job_summary, _run_summary  # noqa: E402
 
 DATASET_NAME = "icmlbenchname/ci-builds-repair"
 DATASET_SPLIT = "test"
@@ -85,6 +82,59 @@ def reverse_unified_patch(patch: str) -> str:
     return "\n".join(reversed_lines)
 
 
+def parse_changed_file_patches(diff: str, changed_files: list[Any]) -> list[dict[str, Any]]:
+    """Extract per-file diffs and reverse the patch direction."""
+    blocks: list[list[str]] = []
+    current: list[str] | None = None
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            if current is not None:
+                blocks.append(current)
+            current = [line]
+        elif current is not None:
+            current.append(line)
+    if current is not None:
+        blocks.append(current)
+
+    patches: dict[str, str | None] = {}
+    for block in blocks:
+        filename = None
+        for line in block:
+            if line.startswith("+++ b/"):
+                filename = line[6:]
+                break
+        if filename is None:
+            for line in block:
+                if line.startswith("--- a/"):
+                    filename = line[6:]
+                    break
+        if not filename:
+            continue
+        hunk_index = next(
+            (index for index, line in enumerate(block) if line.startswith("@@ ")),
+            None,
+        )
+        patch = (
+            reverse_unified_patch("\n".join(block[hunk_index:]))
+            if hunk_index is not None
+            else None
+        )
+        patches[filename] = patch
+
+    result = []
+    for filename in changed_files:
+        if not isinstance(filename, str):
+            continue
+        result.append({
+            "filename": filename,
+            "status": "modified",
+            "additions": None,
+            "deletions": None,
+            "patch": patches.get(filename),
+        })
+    return result
+
+
 def normalize_step_name(raw_name: str) -> tuple[str, str]:
     """Return the job name and clean step label from a dataset step path."""
     normalized = raw_name.replace("\\", "/")
@@ -100,242 +150,183 @@ def normalize_step_name(raw_name: str) -> tuple[str, str]:
     return job_name or "Failed job", step_name
 
 
-def _list_runs_for_sha(client: GitHubClient, repository: str, sha: str) -> list[dict[str, Any]]:
-    result = client._api_get(
-        f"/repos/{repository}/actions/runs",
-        {"head_sha": sha, "per_page": 100, "page": 1},
-    )
-    runs = result.get("workflow_runs", [])
-    return [run for run in runs if isinstance(run, dict)]
-
-
-def find_matching_run(
-    client: GitHubClient,
-    repository: str,
-    *,
-    sha: str,
-    conclusion: str,
-    workflow_name: str,
-    branch: str,
-) -> dict[str, Any] | None:
-    """Find a real workflow run for one dataset commit."""
-    matches = [
-        run
-        for run in _list_runs_for_sha(client, repository, sha)
-        if run.get("head_sha") == sha
-        and run.get("conclusion") == conclusion
-        and run.get("name") == workflow_name
-        and run.get("head_branch") == branch
-    ]
-    if not matches:
-        return None
-    matches.sort(key=lambda run: str(run.get("created_at") or ""), reverse=True)
-    return matches[0]
-
-
-def _summary_jobs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [_job_summary(row) for row in rows if isinstance(row, dict)]
-
-
-def _collect_pair(
-    row: dict[str, Any],
-    client: GitHubClient,
-    output_dir: Path,
-) -> tuple[dict[str, Any] | None, str | None]:
-    benchmark_id = row.get("id")
+def build_normalized_bundle(row: dict[str, Any]) -> dict[str, Any]:
+    """Build a benchmark-only evidence bundle with synthetic structural keys."""
+    dataset_id = str(row.get("id"))
     repository = f"{row.get('repo_owner')}/{row.get('repo_name')}"
+    branch = row.get("head_branch") or "unknown"
+    workflow_name = row.get("workflow_name") or "Unknown workflow"
+    workflow_path = row.get("workflow_path")
     failed_sha = row.get("sha_fail")
     success_sha = row.get("sha_success")
-    workflow_name = row.get("workflow_name")
-    branch = row.get("head_branch")
-    workflow_path = row.get("workflow_path")
+    workflow_id = f"dataset-workflow:{workflow_path or workflow_name}"
 
-    required = (repository, failed_sha, success_sha, workflow_name, branch, workflow_path)
-    if not all(isinstance(value, str) and value for value in required):
-        return None, "dataset row is missing repository, commit, branch, or workflow metadata"
+    grouped: dict[str, dict[str, Any]] = {}
+    logs = row.get("logs")
+    if isinstance(logs, list):
+        for item in logs:
+            if not isinstance(item, dict):
+                continue
+            raw_step = item.get("step_name")
+            content = item.get("log")
+            if not isinstance(raw_step, str) or not isinstance(content, str):
+                continue
+            job_name, step_name = normalize_step_name(raw_step)
+            group = grouped.setdefault(job_name, {"steps": [], "sections": []})
+            if step_name not in group["steps"]:
+                group["steps"].append(step_name)
+            group["sections"].append(f"--- {step_name} ---\n{content}")
 
-    try:
-        failed_run = find_matching_run(
-            client, repository, sha=failed_sha, conclusion="failure",
-            workflow_name=workflow_name, branch=branch,
-        )
-        success_run = find_matching_run(
-            client, repository, sha=success_sha, conclusion="success",
-            workflow_name=workflow_name, branch=branch,
-        )
-    except (GitHubAPIError, KeyError, ValueError, TypeError) as exc:
-        return None, f"GitHub run lookup failed: {exc}"
-
-    if failed_run is None:
-        return None, "no failed GitHub Actions run found for sha_fail"
-    if success_run is None:
-        return None, "no successful GitHub Actions run found for sha_success"
-    if (
-        failed_run.get("workflow_id") != success_run.get("workflow_id")
-        or failed_run.get("event") != success_run.get("event")
-        or failed_run.get("head_branch") != success_run.get("head_branch")
-    ):
-        return None, "failed and successful workflow runs do not share workflow ID, event, and branch"
-
-    try:
-        bundle = EvidenceCollector(client, repository).collect(int(failed_run["id"]))
-        if (bundle.get("target_run") or {}).get("head_sha") != failed_sha:
-            return None, "collector target commit does not match dataset sha_fail"
-        passed_jobs_raw = client.get_jobs(repository, int(success_run["id"]))
-        compare = client.compare_commits(repository, failed_sha, success_sha)
-    except (GitHubAPIError, KeyError, ValueError, TypeError) as exc:
-        return None, f"evidence collection failed: {exc}"
-
-    target_jobs = bundle.get("target_jobs")
-    failed_logs = bundle.get("failed_job_logs")
-    if not isinstance(target_jobs, list) or not any(
-        isinstance(job, dict) and job.get("conclusion") in {"failure", "timed_out"}
-        for job in target_jobs
-    ):
-        return None, "collector did not capture a failed target job"
-    if not isinstance(failed_logs, list) or not failed_logs:
-        return None, "collector did not capture failed-job logs"
-
-    baseline_names = {
-        job.get("name") for job in passed_jobs_raw
-        if isinstance(job, dict) and job.get("conclusion") == "success"
-    }
-    failed_names = {
-        job.get("name") for job in target_jobs
-        if isinstance(job, dict) and job.get("conclusion") in {"failure", "timed_out"}
-    }
-    if not (baseline_names & failed_names):
-        return None, "no successful paired job has the same name as a failed target job"
-
-    changed_files = []
-    for item in compare.get("files", [])[:100]:
-        if not isinstance(item, dict):
-            continue
-        patch = item.get("patch")
-        changed_files.append({
-            "filename": item.get("filename"),
-            "status": item.get("status"),
-            "additions": item.get("deletions"),
-            "deletions": item.get("additions"),
-            "patch": reverse_unified_patch(patch) if isinstance(patch, str) else None,
+    target_jobs = []
+    failed_job_logs = []
+    for index, (job_name, group) in enumerate(sorted(grouped.items())):
+        job_id = f"benchmark-target-{dataset_id}-{index}"
+        target_jobs.append({
+            "id": job_id,
+            "name": job_name,
+            "status": "completed",
+            "conclusion": "failure",
+            "steps": [
+                {
+                    "number": step_index + 1,
+                    "name": step_name,
+                    "status": "completed",
+                    "conclusion": "failure",
+                }
+                for step_index, step_name in enumerate(group["steps"])
+            ],
         })
-    if not changed_files:
-        return None, "GitHub commit comparison returned no changed files"
+        failed_job_logs.append({
+            "job_id": job_id,
+            "job_name": job_name,
+            "content": "\n".join(group["sections"]),
+            "truncated": False,
+        })
 
-    baseline_content = None
-    target_content = None
-    workflow_warning = None
-    try:
-        baseline_content = client.get_file_content(repository, workflow_path, success_sha)
-        target_content = client.get_file_content(repository, workflow_path, failed_sha)
-    except (GitHubAPIError, KeyError, ValueError) as exc:
-        workflow_warning = f"Could not fetch both paired workflow versions: {exc}"
-
-    bundle["baseline_run"] = _run_summary(success_run)
-    bundle["baseline_jobs"] = _summary_jobs(passed_jobs_raw)
-    bundle["changed_files"] = changed_files
-    bundle["comparison_summary"] = {
-        "status": compare.get("status"),
-        "ahead_by": compare.get("ahead_by"),
-        "behind_by": compare.get("behind_by"),
-        "total_commits": compare.get("total_commits"),
-    }
-    bundle["workflow_config"] = {
-        "path": workflow_path,
-        "baseline_sha": success_sha,
-        "target_sha": failed_sha,
-        "baseline_content": baseline_content,
-        "target_content": target_content,
-        "baseline_sha256": None,
-        "target_sha256": None,
-        "changed_between_runs": (
-            baseline_content != target_content
-            if baseline_content is not None and target_content is not None
-            else None
-        ),
-    }
-    warnings = bundle.get("warnings")
-    if not isinstance(warnings, list):
-        warnings = []
-    warnings.append(
-        "Benchmark baseline is the paired successful fix run and may postdate the failed target; "
-        "this is not the collector's historical last-green-before-failure selection."
-    )
-    if workflow_warning:
-        warnings.append(workflow_warning)
-    bundle["warnings"] = warnings
-    bundle["benchmark_context"] = {
-        "dataset": DATASET_NAME,
-        "dataset_row_id": benchmark_id,
-        "pair_type": "failed_commit_then_successful_fix_commit",
-        "baseline_sha": success_sha,
-        "target_sha": failed_sha,
-        "diff_direction": "The public fail-to-fix diff was reversed to represent successful-fix baseline to failing target.",
-        "real_run_metadata": True,
-        "real_failed_and_successful_jobs": True,
-    }
-
-    safe_repo = re.sub(r"[^A-Za-z0-9._-]+", "-", repository)
-    bundle_dir = output_dir / "bundles"
-    bundle_dir.mkdir(parents=True, exist_ok=True)
-    bundle_path = bundle_dir / f"{benchmark_id}-{safe_repo}.json"
-    bundle_path.write_text(
-        json.dumps(bundle, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-
+    event = "dataset-pair"
     return {
-        "benchmark_id": str(benchmark_id),
+        "schema_version": "0.1",
+        "generated_at": None,
         "repository": repository,
-        "workflow_name": workflow_name,
-        "branch": branch,
-        "failed_sha": failed_sha,
-        "success_sha": success_sha,
-        "failed_run_id": failed_run.get("id"),
-        "success_run_id": success_run.get("id"),
-        "dataset_commit_date": row.get("commit_date"),
-        "difficulty_descriptor": row.get("difficulty"),
-        "bundle_path": str(bundle_path.relative_to(output_dir)),
-        "pair_verified": True,
-    }, None
+        "target_run": {
+            "id": f"dataset-failed-{dataset_id}",
+            "workflow_id": workflow_id,
+            "workflow_name": workflow_name,
+            "branch": branch,
+            "head_sha": failed_sha,
+            "event": event,
+            "status": "completed",
+            "conclusion": "failure",
+            "created_at": row.get("commit_date"),
+        },
+        "baseline_run": {
+            "id": f"dataset-success-{dataset_id}",
+            "workflow_id": workflow_id,
+            "workflow_name": workflow_name,
+            "branch": branch,
+            "head_sha": success_sha,
+            "event": event,
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": None,
+        },
+        "target_jobs": target_jobs,
+        # Baseline job-level outcomes are not present in the public dataset.
+        # Leave this empty so application-regression rules cannot invent them.
+        "baseline_jobs": [],
+        "workflow_config": {
+            "path": workflow_path,
+            "baseline_sha": success_sha,
+            "target_sha": failed_sha,
+            "baseline_content": None,
+            "target_content": row.get("workflow"),
+            "baseline_sha256": None,
+            "target_sha256": None,
+            "changed_between_runs": None,
+        },
+        "comparison_summary": None,
+        "changed_files": parse_changed_file_patches(
+            row.get("diff") if isinstance(row.get("diff"), str) else "",
+            row.get("changed_files") if isinstance(row.get("changed_files"), list) else [],
+        ),
+        "failed_job_logs": failed_job_logs,
+        "warnings": [
+            "This is a normalized research-dataset bundle, not an original collector output.",
+            "Run IDs and job IDs are synthetic identifiers derived from the dataset row.",
+            "The public dataset does not preserve baseline job outcomes; baseline_jobs is intentionally empty.",
+            "The successful fix commit is post-failure and must not be described as an earlier last-green run.",
+            "Workflow baseline content is unavailable in the dataset; workflow-change diagnosis may abstain.",
+        ],
+        "benchmark_context": {
+            "dataset": DATASET_NAME,
+            "dataset_row_id": row.get("id"),
+            "pair_type": "failed_commit_then_successful_fix_commit",
+            "baseline_sha": success_sha,
+            "target_sha": failed_sha,
+            "diff_direction": "The public fail-to-fix diff was reversed to represent successful-fix baseline to failing target.",
+            "run_ids_synthetic": True,
+            "job_ids_synthetic": True,
+            "baseline_job_outcomes_available": False,
+            "workflow_baseline_available": False,
+        },
+    }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Collect a real-run CI Builds Repair diagnostic pilot."
+        description="Prepare a normalized CI Builds Repair diagnostic pilot."
     )
-    parser.add_argument("--limit", type=int, default=10, help="Maximum dataset rows to attempt.")
+    parser.add_argument("--limit", type=int, default=10, help="Maximum dataset rows to sample.")
     parser.add_argument("--seed", type=int, default=20261218)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()
 
     if args.limit < 1:
         parser.error("--limit must be at least 1")
-    token = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")
-    if not token:
-        parser.error("Set GITHUB_TOKEN or GH_TOKEN with Actions: read and Contents: read access.")
-
     try:
         rows = fetch_dataset_rows()
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
+
     rows = [row for row in rows if row.get("language") == "Python"]
     rows.sort(key=lambda row: int(row.get("id", 0)))
     sample = random.Random(args.seed).sample(rows, min(args.limit, len(rows)))
 
     args.output.mkdir(parents=True, exist_ok=True)
-    client = GitHubClient(token)
-    collected = []
+    items = []
     skipped = []
-    for index, row in enumerate(sample, start=1):
-        item, reason = _collect_pair(row, client, args.output)
-        benchmark_id = str(row.get("id", "unknown"))
-        if item is None:
-            skipped.append({"benchmark_id": benchmark_id, "reason": reason or "unknown failure"})
-        else:
-            collected.append(item)
-        print(f"[{index}/{len(sample)}] row {benchmark_id}: {'collected' if item else 'skipped'}")
+    for row in sample:
+        bundle = build_normalized_bundle(row)
+        benchmark_id = str(row.get("id"))
+        if not bundle["failed_job_logs"]:
+            skipped.append({"benchmark_id": benchmark_id, "reason": "no preserved failed-step logs"})
+            continue
+        if not bundle["changed_files"]:
+            skipped.append({"benchmark_id": benchmark_id, "reason": "no changed-file diff metadata"})
+            continue
+
+        safe_repo = re.sub(r"[^A-Za-z0-9._-]+", "-", bundle["repository"])
+        bundle_dir = args.output / "bundles"
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        bundle_path = bundle_dir / f"{benchmark_id}-{safe_repo}.json"
+        bundle_path.write_text(
+            json.dumps(bundle, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        items.append({
+            "benchmark_id": benchmark_id,
+            "repository": bundle["repository"],
+            "workflow_name": bundle["target_run"]["workflow_name"],
+            "branch": bundle["target_run"]["branch"],
+            "failed_sha": bundle["target_run"]["head_sha"],
+            "success_sha": bundle["baseline_run"]["head_sha"],
+            "dataset_commit_date": row.get("commit_date"),
+            "difficulty_descriptor": row.get("difficulty"),
+            "bundle_path": str(bundle_path.relative_to(args.output)),
+            "run_metadata_synthetic": True,
+        })
+        print(f"Prepared dataset row {benchmark_id}: {bundle['repository']}")
 
     manifest = {
         "dataset": DATASET_NAME,
@@ -348,16 +339,15 @@ def main() -> int:
             "attempted_count": len(sample),
         },
         "method": (
-            "Each case is retained only when the failed commit and its later successful fix commit "
-            "both map to real GitHub Actions workflow runs for the same workflow, branch, and event; "
-            "their real jobs are collected and matched, and failed-job logs are available. "
-            "The fix diff is reversed so the diagnosis engine sees the failure-introducing side."
+            "Real preserved failed-step logs, workflow text, commit SHAs, and source diffs are "
+            "normalized into the Pipeline Replay evidence shape. Run/job identifiers are synthetic; "
+            "baseline job outcomes and baseline workflow content are left unavailable rather than inferred."
         ),
         "temporal_caveat": (
-            "The successful baseline is the paired post-failure fix run, not an earlier last-green run. "
-            "This measures failure diagnosis on verified fix pairs, not historical run-selection accuracy."
+            "The successful baseline is the paired post-failure fix commit, not an earlier last-green run. "
+            "This pilot evaluates diagnosis on verified fix-pair evidence, not historical run-selection accuracy."
         ),
-        "items": collected,
+        "items": items,
         "skipped": skipped,
     }
     (args.output / "manifest.json").write_text(
@@ -375,7 +365,7 @@ def main() -> int:
             ],
         )
         writer.writeheader()
-        for item in collected:
+        for item in items:
             writer.writerow({
                 "benchmark_id": item["benchmark_id"],
                 "gold_category": "",
@@ -387,7 +377,7 @@ def main() -> int:
     print()
     print(f"Dataset Python rows: {len(rows)}")
     print(f"Attempted: {len(sample)}")
-    print(f"Collected with verified real run pairs: {len(collected)}")
+    print(f"Prepared: {len(items)}")
     print(f"Skipped: {len(skipped)}")
     print(f"Manifest: {args.output / 'manifest.json'}")
     print(f"Annotation template: {labels_path}")
