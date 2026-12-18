@@ -647,12 +647,13 @@ def _render_bundle(bundle: dict[str, Any], diagnosis: dict[str, Any]) -> None:
     confidence = str(diagnosis.get("confidence", "low")).upper()
     status = str(diagnosis.get("status", "inconclusive")).replace("_", " ").title()
     summary = str(diagnosis.get("summary", "No summary available."))
+    has_selected_hypothesis = diagnosis.get("status") == "suspected"
     support = diagnosis.get("supporting_evidence")
     contradictions = diagnosis.get("contradictory_evidence")
     missing = diagnosis.get("missing_evidence")
-    support_count = len(support) if isinstance(support, list) else 0
-    contradiction_count = len(contradictions) if isinstance(contradictions, list) else 0
-    missing_count = len(missing) if isinstance(missing, list) else 0
+    support_count = len(support) if has_selected_hypothesis and isinstance(support, list) else "—"
+    contradiction_count = len(contradictions) if has_selected_hypothesis and isinstance(contradictions, list) else "—"
+    missing_count = len(missing) if has_selected_hypothesis and isinstance(missing, list) else "—"
 
     with st.container(border=True):
         st.markdown(
@@ -680,8 +681,8 @@ def _render_bundle(bundle: dict[str, Any], diagnosis: dict[str, Any]) -> None:
         with evidence_cols[2]:
             st.metric("Selected missing", missing_count)
         st.caption(
-            "These counts apply only to the selected hypothesis. Each other diagnosis rule is "
-            "reviewed separately below; evidence from different rules is never combined."
+            "These counts apply only to a selected hypothesis. If the result is inconclusive, "
+            "review each rule separately below; evidence from different rules is never combined."
         )
 
     trace = build_regression_trace(bundle, diagnosis)
@@ -715,23 +716,29 @@ def _render_bundle(bundle: dict[str, Any], diagnosis: dict[str, Any]) -> None:
             st.info(trace["interpretation"])
             st.caption(trace["limitation"])
 
-    _evidence_list("Supporting evidence for selected hypothesis", support, expanded=True)
-    _evidence_list("Contradictory evidence for selected hypothesis", contradictions)
+    if has_selected_hypothesis:
+        _evidence_list("Supporting evidence for selected hypothesis", support, expanded=True)
+        _evidence_list("Contradictory evidence for selected hypothesis", contradictions)
 
-    with st.expander(f"Missing evidence for selected hypothesis ({missing_count})"):
-        if not isinstance(missing, list):
-            st.info("Missing-evidence section is unavailable.")
-        elif not missing:
-            st.caption("No missing evidence reported.")
-        else:
-            for item in missing:
-                if isinstance(item, dict):
-                    path = escape(str(item.get("path", "Unknown path")))
-                    detail = escape(str(item.get("detail", "No detail available.")))
-                    st.markdown(
-                        f"<div class='pr-evidence-head'><code>{path}</code></div><p>{detail}</p>",
-                        unsafe_allow_html=True,
-                    )
+        with st.expander(f"Missing evidence for selected hypothesis ({missing_count})"):
+            if not isinstance(missing, list):
+                st.info("Missing-evidence section is unavailable.")
+            elif not missing:
+                st.caption("No missing evidence reported.")
+            else:
+                for item in missing:
+                    if isinstance(item, dict):
+                        path = escape(str(item.get("path", "Unknown path")))
+                        detail = escape(str(item.get("detail", "No detail available.")))
+                        st.markdown(
+                            f"<div class='pr-evidence-head'><code>{path}</code></div><p>{detail}</p>",
+                            unsafe_allow_html=True,
+                        )
+    else:
+        st.info(
+            "No single hypothesis was selected. Evidence is kept separate in the "
+            "alternative hypotheses and other rule evaluations below."
+        )
 
     alternatives = diagnosis.get("alternative_hypotheses")
     alternative_count = len(alternatives) if isinstance(alternatives, list) else 0
