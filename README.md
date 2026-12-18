@@ -113,6 +113,10 @@ python -m pytest -q
 - The local dashboard does not contact GitHub or execute uploaded bundle contents. Uploaded evidence is processed in memory, not saved by the dashboard.
 - Collect evidence only from repositories you are authorized to inspect.
 
+## Benchmark pilot
+
+A BugSwarm-based pilot is documented in [benchmarks/README.md](benchmarks/README.md). It restricts the sample to active, reproducible Python GitHub Actions fail/pass pairs and retains only cases whose BugSwarm passed run exactly matches the collector's selected baseline. BugSwarm patch classifications are not treated as root-cause labels; diagnosis accuracy requires independent annotations. Downloaded bundles and reports remain local under .benchmark/.
+
 ## Known v0.1 limitations
 
 - Evidence collection supports GitHub Actions only; this is not a general CI/CD platform integration.
