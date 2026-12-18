@@ -1,0 +1,2 @@
+# Optional dependency for the BugSwarm benchmark collector
+bugswarm-common
