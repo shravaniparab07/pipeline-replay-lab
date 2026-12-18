@@ -302,6 +302,11 @@ def test_competing_hypotheses_are_inconclusive_and_keep_missing_and_contradictor
         assert "supporting_evidence" in alternative
         assert "contradictory_evidence" in alternative
         assert "missing_evidence" in alternative
+    runtime_alternative = next(
+        item for item in result["alternative_hypotheses"]
+        if item["category"] == "dependency_runtime_import_failure"
+    )
+    assert any("inventory" in item["detail"] for item in runtime_alternative["missing_evidence"])
 
 
 def test_logs_are_joined_to_jobs_by_job_id_not_array_position(controlled_bundle):
