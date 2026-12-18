@@ -115,7 +115,7 @@ python -m pytest -q
 
 ## Benchmark pilot
 
-A CI Builds Repair diagnostic pilot is documented in [benchmarks/README.md](benchmarks/README.md). It verifies failing commits and later successful fix commits against real GitHub Actions runs, reverses the fix diff for diagnosis, and requires independent root-cause labels. Its paired success baseline is post-failure, so it does not evaluate historical last-green selection. Downloaded bundles and reports remain local under .benchmark/.
+A CI Builds Repair diagnostic pilot is documented in [benchmarks/README.md](benchmarks/README.md). It uses preserved real failure logs and fail-to-fix diffs, with explicitly synthetic run/job identifiers and unavailable baseline job outcomes left missing. Its successful fix commit is post-failure, so it does not evaluate historical last-green selection. Normalized bundles and reports remain local under .benchmark/.
 
 ## Known v0.1 limitations
 
