@@ -115,7 +115,7 @@ python -m pytest -q
 
 ## Benchmark pilot
 
-A BugSwarm-based pilot is documented in [benchmarks/README.md](benchmarks/README.md). It restricts the sample to active, reproducible Python GitHub Actions fail/pass pairs and retains only cases whose BugSwarm passed run exactly matches the collector's selected baseline. BugSwarm patch classifications are not treated as root-cause labels; diagnosis accuracy requires independent annotations. Downloaded bundles and reports remain local under .benchmark/.
+A CI Builds Repair diagnostic pilot is documented in [benchmarks/README.md](benchmarks/README.md). It verifies failing commits and later successful fix commits against real GitHub Actions runs, reverses the fix diff for diagnosis, and requires independent root-cause labels. Its paired success baseline is post-failure, so it does not evaluate historical last-green selection. Downloaded bundles and reports remain local under .benchmark/.
 
 ## Known v0.1 limitations
 
