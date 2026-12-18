@@ -1,8 +1,47 @@
-"""Tests for the public benchmark evaluation helpers."""
+"""Tests for benchmark diff normalization and metric calculations."""
 
 import pytest
 
 from scripts.evaluate_benchmark import compute_metrics
+from scripts.prepare_ci_build_repair_benchmark import normalize_step_name, reverse_unified_patch
+
+
+def test_reverse_patch_swaps_hunk_ranges_and_add_delete_lines():
+    patch = (
+        "diff --git a/app.py b/app.py\n"
+        "index abc..def 100644\n"
+        "--- a/app.py\n"
+        "+++ b/app.py\n"
+        "@@ -1,3 +1,3 @@\n"
+        " def add(a, b):\n"
+        "-    return a + b + 1\n"
+        "+    return a + b\n"
+    )
+
+    reversed_patch = reverse_unified_patch(patch)
+
+    assert "@@ -1,3 +1,3 @@" in reversed_patch
+    assert "+    return a + b + 1" in reversed_patch
+    assert "-    return a + b" in reversed_patch
+    assert "--- a/app.py" in reversed_patch
+    assert "+++ b/app.py" in reversed_patch
+
+
+def test_reverse_patch_swaps_different_hunk_lengths():
+    patch = "@@ -10,2 +10,3 @@\n old\n+new\n old2"
+    assert reverse_unified_patch(patch).splitlines()[0] == "@@ -10,3 +10,2 @@"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("check_code_quality/5_Check quality.txt", ("check_code_quality", "Check quality")),
+        ("Run tests/2_pytest.txt", ("Run tests", "pytest")),
+        ("Run tests", ("Failed job", "Run tests")),
+    ],
+)
+def test_normalize_step_name(raw, expected):
+    assert normalize_step_name(raw) == expected
 
 
 def test_metrics_report_coverage_abstention_and_selective_accuracy():
