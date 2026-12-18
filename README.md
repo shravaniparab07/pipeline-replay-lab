@@ -15,7 +15,8 @@ For a selected completed GitHub Actions run with a `failure` or `timed_out` conc
 - **GitHub Actions evidence collection:** Run metadata, job and step summaries, failed-job logs, workflow YAML, and changed-file metadata and patches.
 - **Successful and selected failed-run comparison:** Selects an earlier successful run matching workflow, branch, and event when available.
 - **Deterministic diagnosis engine:** Rules cover application regressions, dependency installation failures, dependency runtime import failures, and workflow regressions; otherwise the result is inconclusive.
-- **Evidence provenance and confidence:** Reports JSON paths, log or configuration excerpts, supporting and contradictory evidence, missing evidence, alternatives, and high, medium, or low confidence.
+- **Evidence provenance and confidence:** Reports JSON paths, log or configuration excerpts, hypothesis-scoped supporting, contradictory, and missing evidence, alternatives, and high, medium, or low confidence. Top-level evidence counts apply only to the selected hypothesis; competing and unselected rules retain separate reviews.
+- **Regression evidence chain:** For a supported arithmetic application-regression pattern, links the exact changed source expression to two distinct matching assertion/call pairs, the unique failed test step, job, and selected failed run. Every stage retains its source path and line reference; ambiguous chains are withheld.
 - **Local Streamlit dashboard:** Reviews the controlled demo fixture or one uploaded evidence JSON bundle.
 
 ## Architecture and workflow
@@ -28,7 +29,9 @@ flowchart LR
     C --> E
     E --> F[dashboard_core.py<br/>local loading and presentation]
     F --> G[diagnosis.py<br/>deterministic rules]
+    G --> I[evidence_trace.py<br/>strict regression correlation]
     G --> H[Suspected category, confidence,<br/>evidence and confirmation guidance]
+    I --> H
 ```
 
 ## Technology stack
@@ -84,7 +87,7 @@ Choose **Controlled demo** to load `tests/fixtures/controlled_failure.json`; it 
 
 ### Real evidence overview
 
-![Run comparison, repository metadata, and uploaded evidence](docs/screenshots/real-evidence-overview.png)
+![Run comparison, repository metadata, and uploaded evidence](docs/screenshots/real-evidence-overview.jpg)
 
 *An overview of the run comparison, repository metadata, and uploaded evidence.*
 
@@ -110,6 +113,10 @@ python -m pytest -q
 - The local dashboard does not contact GitHub or execute uploaded bundle contents. Uploaded evidence is processed in memory, not saved by the dashboard.
 - Collect evidence only from repositories you are authorized to inspect.
 
+## Benchmark pilot
+
+A CI Builds Repair diagnostic pilot is documented in [benchmarks/README.md](benchmarks/README.md). It uses preserved real failure logs and fail-to-fix diffs, with explicitly synthetic run/job identifiers and unavailable baseline job outcomes left missing. Its successful fix commit is post-failure, so it does not evaluate historical last-green selection. Normalized bundles and reports remain local under .benchmark/.
+
 ## Known v0.1 limitations
 
 - Evidence collection supports GitHub Actions only; this is not a general CI/CD platform integration.
@@ -118,4 +125,5 @@ python -m pytest -q
 - A matching baseline may not be found. API failures and unavailable metadata can leave bundle sections incomplete; collection warnings are recorded.
 - Collected data includes GitHub-reported metadata, workflow YAML, job and step summaries, and failed-job logs. It does not capture the full runner environment or installed dependency inventory.
 - Diagnosis rules cover limited evidence patterns. Results can be inconclusive; confidence reflects captured evidence, and confirmation remains unrun.
+- The regression evidence chain is limited to parseable two-argument arithmetic source changes with two distinct matching assertion/call pairs, a unique failed test step, matched job IDs, and a comparable successful baseline. It is an evidence correlation, not causal proof; it is withheld when any link is missing or ambiguous.
 - The dashboard supports evidence schema version `0.1` and one uploaded JSON bundle at a time, up to 25 MB.

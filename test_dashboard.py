@@ -24,6 +24,8 @@ def test_demo_loads_and_diagnoses_application_regression():
     assert result["category"] == "application_regression"
     assert result["status"] == "suspected"
     assert result["supporting_evidence"]
+    assert result["contradictory_evidence"] == []
+    assert len(result["hypothesis_reviews"]) == 4
     assert result["confirmation"]["status"] == "not_run"
 
 

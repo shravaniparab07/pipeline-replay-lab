@@ -433,10 +433,20 @@ def _workflow_rule(
         confirmation_test="Restore the prior workflow command in a temporary branch and rerun the workflow.",
     )
     config = bundle.get("workflow_config")
-    if not isinstance(config, dict) or config.get("changed_between_runs") is not True:
-        if isinstance(config, dict) and "changed_between_runs" in config:
-            h.contradictions.append(_value("$.workflow_config.changed_between_runs", config["changed_between_runs"]))
-        h.missing.append(_missing("$.workflow_config.changed_between_runs", "Workflow configuration is not recorded as changed."))
+    if not isinstance(config, dict):
+        h.missing.append(_missing("$.workflow_config", "Workflow configuration metadata is unavailable."))
+        return h
+    changed_status = config.get("changed_between_runs")
+    if changed_status is False:
+        h.contradictions.append(_value("$.workflow_config.changed_between_runs", False))
+        return h
+    if changed_status is not True:
+        h.missing.append(
+            _missing(
+                "$.workflow_config.changed_between_runs",
+                "Whether workflow configuration changed is unavailable or not a boolean value.",
+            )
+        )
         return h
     old_text, new_text = config.get("baseline_content"), config.get("target_content")
     if not isinstance(old_text, str) or not isinstance(new_text, str):
@@ -519,7 +529,7 @@ def _unique_evidence(items: Sequence[Evidence]) -> list[dict[str, Any]]:
 
 
 def diagnose(bundle: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a JSON-serializable suspected diagnosis using collector evidence only."""
+    """Return a suspected diagnosis with evidence scoped to each hypothesis."""
     logs = _failed_logs(bundle)
     hypotheses = [
         _application_rule(bundle, logs),
@@ -533,48 +543,80 @@ def diagnose(bundle: Mapping[str, Any]) -> dict[str, Any]:
     chosen = strongest[0] if len(strongest) == 1 else qualified[0] if len(qualified) == 1 else None
     if competing:
         chosen = None
+
     category: Category = chosen.category if chosen else "inconclusive"
-    any_relevant_truncation = any(
-        item["path"].endswith(".truncated")
-        or "log is truncated" in item["detail"].lower()
-        or "log may be incomplete" in item["detail"].lower()
-        for hypothesis in hypotheses
-        for item in hypothesis.missing
-    )
     confidence: Confidence = (
-        "high" if chosen and chosen.strong and not any_relevant_truncation
+        "high" if chosen and chosen.strong
         else "medium" if chosen
         else "low"
     )
 
-    support: list[Evidence] = list(chosen.support) if chosen else []
-    contradictions = [item for hypothesis in hypotheses for item in hypothesis.contradictions]
-    missing = [item for hypothesis in hypotheses for item in hypothesis.missing]
-    unique_missing = list({(item["path"], item["detail"]): item for item in missing}.values())
-    alternatives = [
-        {"category": hypothesis.category, "supporting_evidence": _unique_evidence(hypothesis.support)}
-        for hypothesis in qualified
-        if hypothesis is not chosen
-    ]
-    confirmation_test = (
-        chosen.confirmation_test
-        if chosen
-        else "Collect complete logs and comparable baseline evidence, then rerun the implicated step."
-    )
+    def unique_missing(items: Sequence[dict[str, str]]) -> list[dict[str, str]]:
+        return list({
+            (item["path"], item["detail"]): item
+            for item in items
+        }.values())
+
+    def evidence_review(hypothesis: Hypothesis, status: str) -> dict[str, Any]:
+        return {
+            "category": hypothesis.category,
+            "status": status,
+            "gate_met": hypothesis.gate_met,
+            "strong": hypothesis.strong,
+            "supporting_evidence": _unique_evidence(hypothesis.support),
+            "contradictory_evidence": _unique_evidence(hypothesis.contradictions),
+            "missing_evidence": unique_missing(hypothesis.missing),
+        }
+
+    hypothesis_reviews = []
+    alternatives = []
+    for hypothesis in hypotheses:
+        is_selected = hypothesis is chosen
+        review_status = (
+            "selected" if is_selected
+            else "competing_candidate" if chosen is None and hypothesis.gate_met
+            else "alternative" if hypothesis.gate_met
+            else "not_supported"
+        )
+        review = evidence_review(hypothesis, review_status)
+        hypothesis_reviews.append(review)
+        if hypothesis.gate_met and not is_selected:
+            alternatives.append(review)
+
     summary = (
         f"Evidence supports a suspected {category.replace('_', ' ')}."
         if chosen
         else "Evidence is insufficient or supports competing explanations; no root cause is assigned."
     )
+    confirmation_test = (
+        chosen.confirmation_test
+        if chosen
+        else "Collect complete logs and comparable baseline evidence, then rerun the implicated step."
+    )
+    missing_evidence = (
+        unique_missing(chosen.missing)
+        if chosen
+        else [
+            _missing(
+                "$",
+                "No single hypothesis was selected. Review hypothesis_reviews for each rule's "
+                "supporting, contradictory, and missing evidence.",
+            )
+        ]
+    )
+
     return {
         "schema_version": "0.1",
         "category": category,
         "status": "suspected" if chosen else "inconclusive",
         "confidence": confidence,
         "summary": summary,
-        "supporting_evidence": _unique_evidence(support),
-        "contradictory_evidence": _unique_evidence(contradictions),
-        "missing_evidence": unique_missing or ([_missing("$", "No diagnosis rule met its evidence gate.")] if not chosen else []),
+        # These three top-level lists apply only to the selected hypothesis.
+        "supporting_evidence": _unique_evidence(chosen.support) if chosen else [],
+        "contradictory_evidence": _unique_evidence(chosen.contradictions) if chosen else [],
+        "missing_evidence": missing_evidence,
         "alternative_hypotheses": alternatives,
+        # Full per-rule results preserve attribution even when no hypothesis wins.
+        "hypothesis_reviews": hypothesis_reviews,
         "confirmation": {"status": "not_run", "test": confirmation_test, "result": None},
     }

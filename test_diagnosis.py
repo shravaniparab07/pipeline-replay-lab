@@ -47,6 +47,10 @@ def _resolve_path(bundle, path):
     return current
 
 
+def _hypothesis_review(result, category):
+    return next(item for item in result["hypothesis_reviews"] if item["category"] == category)
+
+
 def test_actual_controlled_failure_correlates_patch_calls_values_and_baseline(controlled_bundle):
     result = diagnose(controlled_bundle)
 
@@ -65,6 +69,14 @@ def test_actual_controlled_failure_correlates_patch_calls_values_and_baseline(co
     assert "E        +  where -4 = add(-2, -3)" in excerpts
     assert any(item["path"] == "$.baseline_jobs[0].conclusion" and item["excerpt"] == "success" for item in result["supporting_evidence"])
     assert all("test" not in item["excerpt"].lower() for item in result["supporting_evidence"] if item["path"].startswith("$.baseline_jobs"))
+    assert result["contradictory_evidence"] == []
+    install_review = _hypothesis_review(result, "dependency_installation_failure")
+    assert any(
+        item["path"] == "$.target_jobs[0].steps[0].conclusion"
+        and item["excerpt"] == "success"
+        for item in install_review["contradictory_evidence"]
+    )
+    assert not _hypothesis_review(result, "application_regression")["contradictory_evidence"]
 
 
 def test_test_app_filename_does_not_masquerade_as_app_py(controlled_bundle):
@@ -115,7 +127,7 @@ def test_missing_baseline_prevents_application_diagnosis(controlled_bundle):
     result = diagnose(bundle)
 
     assert result["category"] == "inconclusive"
-    assert any(item["path"] == "$.baseline_run" for item in result["missing_evidence"])
+    assert any(item["path"] == "$.baseline_run" for item in _hypothesis_review(result, "application_regression")["missing_evidence"])
 
 
 @pytest.mark.parametrize(
@@ -128,7 +140,9 @@ def test_baseline_metadata_mismatch_prevents_application_diagnosis(controlled_bu
     result = diagnose(bundle)
 
     assert result["category"] == "inconclusive"
-    assert any(item["path"] == f"$.baseline_run.{key}" for item in result["contradictory_evidence"])
+    app_review = _hypothesis_review(result, "application_regression")
+    assert any(item["path"] == f"$.baseline_run.{key}" for item in app_review["contradictory_evidence"])
+    assert result["contradictory_evidence"] == []
 
 
 def test_missing_baseline_comparability_metadata_prevents_application_diagnosis(controlled_bundle):
@@ -137,7 +151,7 @@ def test_missing_baseline_comparability_metadata_prevents_application_diagnosis(
     result = diagnose(bundle)
 
     assert result["category"] == "inconclusive"
-    assert any(item["path"] == "$.target_run.event" for item in result["missing_evidence"])
+    assert any(item["path"] == "$.target_run.event" for item in _hypothesis_review(result, "application_regression")["missing_evidence"])
 
 
 def test_missing_patch_prevents_application_diagnosis(controlled_bundle):
@@ -146,7 +160,7 @@ def test_missing_patch_prevents_application_diagnosis(controlled_bundle):
     result = diagnose(bundle)
 
     assert result["category"] == "inconclusive"
-    assert any(".patch" in item["path"] for item in result["missing_evidence"])
+    assert any(".patch" in item["path"] for item in _hypothesis_review(result, "application_regression")["missing_evidence"])
 
 
 def test_source_path_with_tests_segment_is_excluded(controlled_bundle):
@@ -183,7 +197,7 @@ def test_runtime_import_failure_is_separate_and_notes_inventory_limit(controlled
     result = diagnose(bundle)
 
     assert result["category"] == "dependency_runtime_import_failure"
-    assert any("inventory" in item["detail"] for item in result["missing_evidence"])
+    assert any("inventory" in item["detail"] for item in _hypothesis_review(result, "dependency_runtime_import_failure")["missing_evidence"])
 
 
 def test_dependency_signature_for_wrong_failed_step_fails_closed(controlled_bundle):
@@ -194,7 +208,10 @@ def test_dependency_signature_for_wrong_failed_step_fails_closed(controlled_bund
 
     assert result["category"] == "inconclusive"
     assert not any(item["category"] == "dependency_installation_failure" for item in result["alternative_hypotheses"])
-    assert any("section marker" in item["detail"] for item in result["missing_evidence"])
+    assert any(
+        "section marker" in item["detail"]
+        for item in _hypothesis_review(result, "dependency_installation_failure")["missing_evidence"]
+    )
 
 
 def test_dependency_signature_in_unmarked_job_log_is_not_attributed(controlled_bundle):
@@ -204,7 +221,10 @@ def test_dependency_signature_in_unmarked_job_log_is_not_attributed(controlled_b
     result = diagnose(bundle)
 
     assert result["category"] == "inconclusive"
-    assert any("section marker" in item["detail"] for item in result["missing_evidence"])
+    assert any(
+        "section marker" in item["detail"]
+        for item in _hypothesis_review(result, "dependency_installation_failure")["missing_evidence"]
+    )
 
 
 def test_invalid_workflow_correlation_does_not_classify_generic_assertion(controlled_bundle):
@@ -217,6 +237,39 @@ def test_invalid_workflow_correlation_does_not_classify_generic_assertion(contro
 
     assert result["category"] == "inconclusive"
     assert not any(item["category"] == "workflow_regression" for item in result["alternative_hypotheses"])
+
+
+def test_unknown_workflow_change_status_is_missing_not_contradictory(controlled_bundle):
+    bundle = copy.deepcopy(controlled_bundle)
+    bundle["workflow_config"]["changed_between_runs"] = None
+    result = diagnose(bundle)
+
+    review = _hypothesis_review(result, "workflow_regression")
+    assert any(
+        item["path"] == "$.workflow_config.changed_between_runs"
+        for item in review["missing_evidence"]
+    )
+    assert not any(
+        item["path"] == "$.workflow_config.changed_between_runs"
+        for item in review["contradictory_evidence"]
+    )
+
+
+def test_unchanged_workflow_configuration_is_contradictory_evidence(controlled_bundle):
+    bundle = copy.deepcopy(controlled_bundle)
+    bundle["workflow_config"]["changed_between_runs"] = False
+    result = diagnose(bundle)
+
+    review = _hypothesis_review(result, "workflow_regression")
+    assert any(
+        item["path"] == "$.workflow_config.changed_between_runs"
+        and item["excerpt"] == "False"
+        for item in review["contradictory_evidence"]
+    )
+    assert not any(
+        item["path"] == "$.workflow_config.changed_between_runs"
+        for item in review["missing_evidence"]
+    )
 
 
 def test_valid_workflow_command_correlation_cites_command_and_log(controlled_bundle):
@@ -252,8 +305,10 @@ def test_truncated_logs_are_missing_evidence_and_never_high_confidence(controlle
 
     assert result["category"] == "inconclusive"
     assert result["confidence"] == "low"
-    assert any(item["path"] == "$.failed_job_logs[0].truncated" for item in result["missing_evidence"])
-    assert not any(item["path"].endswith(".truncated") for item in result["contradictory_evidence"])
+    app_review = _hypothesis_review(result, "application_regression")
+    assert any(item["path"] == "$.failed_job_logs[0].truncated" for item in app_review["missing_evidence"])
+    assert not app_review["contradictory_evidence"]
+    assert result["contradictory_evidence"] == []
 
 
 def test_competing_hypotheses_are_inconclusive_and_keep_missing_and_contradictory_evidence(controlled_bundle):
@@ -272,8 +327,19 @@ def test_competing_hypotheses_are_inconclusive_and_keep_missing_and_contradictor
         "dependency_runtime_import_failure",
         "workflow_regression",
     }
-    assert result["missing_evidence"]
-    assert result["contradictory_evidence"]
+    assert result["missing_evidence"][0]["path"] == "$"
+    assert result["contradictory_evidence"] == []
+    assert any(review["missing_evidence"] for review in result["hypothesis_reviews"])
+    assert any(review["contradictory_evidence"] for review in result["hypothesis_reviews"])
+    for alternative in result["alternative_hypotheses"]:
+        assert "supporting_evidence" in alternative
+        assert "contradictory_evidence" in alternative
+        assert "missing_evidence" in alternative
+    runtime_alternative = next(
+        item for item in result["alternative_hypotheses"]
+        if item["category"] == "dependency_runtime_import_failure"
+    )
+    assert any("inventory" in item["detail"] for item in runtime_alternative["missing_evidence"])
 
 
 def test_logs_are_joined_to_jobs_by_job_id_not_array_position(controlled_bundle):
