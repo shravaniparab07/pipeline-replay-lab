@@ -34,22 +34,34 @@ DEFAULT_OUTPUT = ROOT / ".benchmark" / "ci-builds-repair"
 
 def fetch_dataset_rows() -> list[dict[str, Any]]:
     """Fetch the public dataset split without an additional Python package."""
-    params = {
-        "dataset": DATASET_NAME,
-        "config": "default",
-        "split": DATASET_SPLIT,
-        "offset": 0,
-        "length": 100,
-    }
-    request = Request(
-        f"{DATASET_ROWS_URL}?{urlencode(params)}",
-        headers={"User-Agent": "pipeline-replay-benchmark/0.1"},
-    )
-    try:
-        with urlopen(request, timeout=45) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except (HTTPError, URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise RuntimeError(f"Could not download public dataset metadata: {exc}") from exc
+    payload = None
+    last_error: Exception | None = None
+    # The dataset card and viewer metadata have used both names across releases.
+    for config in ("default", "python"):
+        params = {
+            "dataset": DATASET_NAME,
+            "config": config,
+            "split": DATASET_SPLIT,
+            "offset": 0,
+            "length": 100,
+        }
+        request = Request(
+            f"{DATASET_ROWS_URL}?{urlencode(params)}",
+            headers={"User-Agent": "pipeline-replay-benchmark/0.1"},
+        )
+        try:
+            with urlopen(request, timeout=45) as response:
+                candidate = json.loads(response.read().decode("utf-8"))
+            candidate_rows = candidate.get("rows")
+            if isinstance(candidate_rows, list) and candidate_rows:
+                payload = candidate
+                break
+            last_error = RuntimeError(f"Dataset config {config!r} returned no rows.")
+        except (HTTPError, URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            last_error = exc
+
+    if payload is None:
+        raise RuntimeError(f"Could not download public dataset metadata: {last_error}")
 
     rows = payload.get("rows")
     if not isinstance(rows, list):
@@ -127,7 +139,7 @@ def parse_changed_file_patches(diff: str, changed_files: list[Any]) -> list[dict
             continue
         result.append({
             "filename": filename,
-            "status": "modified",
+            "status": None,
             "additions": None,
             "deletions": None,
             "patch": patches.get(filename),
@@ -184,13 +196,13 @@ def build_normalized_bundle(row: dict[str, Any]) -> dict[str, Any]:
         target_jobs.append({
             "id": job_id,
             "name": job_name,
-            "status": "completed",
+            "status": None,
             "conclusion": "failure",
             "steps": [
                 {
                     "number": step_index + 1,
                     "name": step_name,
-                    "status": "completed",
+                    "status": None,
                     "conclusion": "failure",
                 }
                 for step_index, step_name in enumerate(group["steps"])
@@ -215,7 +227,7 @@ def build_normalized_bundle(row: dict[str, Any]) -> dict[str, Any]:
             "branch": branch,
             "head_sha": failed_sha,
             "event": event,
-            "status": "completed",
+            "status": None,
             "conclusion": "failure",
             "created_at": row.get("commit_date"),
         },
@@ -226,7 +238,7 @@ def build_normalized_bundle(row: dict[str, Any]) -> dict[str, Any]:
             "branch": branch,
             "head_sha": success_sha,
             "event": event,
-            "status": "completed",
+            "status": None,
             "conclusion": "success",
             "created_at": None,
         },
