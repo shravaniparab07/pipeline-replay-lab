@@ -15,7 +15,7 @@ For a selected completed GitHub Actions run with a `failure` or `timed_out` conc
 - **GitHub Actions evidence collection:** Run metadata, job and step summaries, failed-job logs, workflow YAML, and changed-file metadata and patches.
 - **Successful and selected failed-run comparison:** Selects an earlier successful run matching workflow, branch, and event when available.
 - **Deterministic diagnosis engine:** Rules cover application regressions, dependency installation failures, dependency runtime import failures, and workflow regressions; otherwise the result is inconclusive.
-- **Evidence provenance and confidence:** Reports JSON paths, log or configuration excerpts, supporting and contradictory evidence, missing evidence, alternatives, and high, medium, or low confidence.
+- **Evidence provenance and confidence:** Reports JSON paths, log or configuration excerpts, hypothesis-scoped supporting, contradictory, and missing evidence, alternatives, and high, medium, or low confidence. Top-level evidence counts apply only to the selected hypothesis; competing and unselected rules retain separate reviews.
 - **Regression evidence chain:** For a supported arithmetic application-regression pattern, links the exact changed source expression to two distinct matching assertion/call pairs, the unique failed test step, job, and selected failed run. Every stage retains its source path and line reference; ambiguous chains are withheld.
 - **Local Streamlit dashboard:** Reviews the controlled demo fixture or one uploaded evidence JSON bundle.
 
